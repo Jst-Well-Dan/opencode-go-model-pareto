@@ -223,18 +223,52 @@ def _infer_goat_brand(m: str) -> str:
 
 
 # ---------- SVG helpers ----------
-def build_pareto_svg(pts, stale_pts, frontier, refs, xMax, icons, ycfg, axis_label, fmt_value, missing_label, W=1000, H=420):
+def _log_ticks(lo: float, hi: float) -> list:
+    """1-2-5 阶梯的对数刻度，落在 [lo, hi] 内。"""
+    out, exp = [], math.floor(math.log10(lo))
+    while 10 ** exp <= hi * 1.0000001:
+        for m in (1, 2, 5):
+            v = m * 10 ** exp
+            if lo * 0.98 <= v <= hi * 1.02:
+                out.append(int(v))
+        exp += 1
+    return sorted(set(out))
+
+
+def fmt_requests(v: float) -> str:
+    if v >= 10000:
+        return f"{v / 1000:g}k"
+    if v >= 1000:
+        return f"{v / 1000:g}k"
+    return f"{int(v)}"
+
+
+def build_pareto_svg(pts, stale_pts, frontier, refs, xMax, icons, ycfg, axis_label, fmt_value, missing_label, W=1000, H=420, xcfg=None, ideal=True):
+    """xcfg=None 时按「相对成本」画（1 → xMax 对数列）；给 dict 则按给定定义域画绝对值：
+    {"key": "requests", "lo": .., "hi": .., "ticks": [..], "fmt": fn}。"""
     # 右/下留白要盖住 17px 圆圈 + 右下角 7px 模态徽标，否则最右侧点被 viewBox 裁掉
     M = {"l": 74, "r": 38, "t": 26, "b": 42}
     yMin, yMax, ticks = ycfg
+    x_label = xcfg["label"] if xcfg else "相对配额成本（越低越好 · 对数刻度）"
     fmt_axis = None
     for d in METRIC_DEFS.values():
         if d["unit"] == axis_label:
             fmt_axis = d["fmt_axis"]
     fmt_axis = fmt_axis or (lambda v: f"{v:g}")
 
-    def x(v):
-        return M["l"] + math.log10(v) / math.log10(xMax) * (W - M["l"] - M["r"])
+    if xcfg:
+        x_key, x_lo, x_hi = xcfg["key"], xcfg["lo"], xcfg["hi"]
+        x_ticks, x_fmt = xcfg["ticks"], xcfg["fmt"]
+
+        def x(v):
+            span = math.log10(x_hi) - math.log10(x_lo)
+            return M["l"] + (math.log10(v) - math.log10(x_lo)) / span * (W - M["l"] - M["r"])
+    else:
+        x_key, x_ticks = "cost", [1, 2, 5, 10, 20, 50, 100, 200, 400]
+        x_fmt = lambda v: f"{v:g}"  # noqa: E731
+
+        def x(v):
+            return M["l"] + math.log10(v) / math.log10(xMax) * (W - M["l"] - M["r"])
 
     def y(v):
         return H - M["b"] - (v - yMin) / (yMax - yMin) * (H - M["t"] - M["b"])
@@ -245,22 +279,23 @@ def build_pareto_svg(pts, stale_pts, frontier, refs, xMax, icons, ycfg, axis_lab
     for v in ticks:
         svg_parts.append(f'<line x1="{M["l"]}" y1="{y(v):.1f}" x2="{W-M["r"]}" y2="{y(v):.1f}" stroke="#e8eef5" stroke-width="1"/>')
         svg_parts.append(f'<text x="{M["l"]-10}" y="{y(v)+4:.1f}" text-anchor="end" font-size="11" fill="#64748b" font-family="system-ui">{fmt_axis(v)}</text>')
-    for v in [1, 2, 5, 10, 20, 50, 100, 200, 400]:
-        if v > xMax * 1.02:
+    for v in x_ticks:
+        if not xcfg and v > xMax * 1.02:
             continue
         svg_parts.append(f'<line x1="{x(v):.1f}" y1="{M["t"]}" x2="{x(v):.1f}" y2="{H-M["b"]}" stroke="#e8eef5" stroke-width="1"/>')
-        svg_parts.append(f'<text x="{x(v):.1f}" y="{H-M["b"]+18}" text-anchor="middle" font-size="11" fill="#64748b" font-family="system-ui">{v}</text>')
+        svg_parts.append(f'<text x="{x(v):.1f}" y="{H-M["b"]+18}" text-anchor="middle" font-size="11" fill="#64748b" font-family="system-ui">{x_fmt(v)}</text>')
     svg_parts.append(f'<line x1="{M["l"]}" y1="{H-M["b"]}" x2="{W-M["r"]}" y2="{H-M["b"]}" stroke="#94a3b8" stroke-width="1.3"/>')
     svg_parts.append(f'<line x1="{M["l"]}" y1="{M["t"]}" x2="{M["l"]}" y2="{H-M["b"]}" stroke="#94a3b8" stroke-width="1.3"/>')
-    svg_parts.append(f'<text x="{(M["l"]+W-M["r"])/2:.0f}" y="{H-6}" text-anchor="middle" font-size="12.5" fill="#334155" font-weight="650">相对配额成本（越低越好 · 对数刻度）</text>')
+    svg_parts.append(f'<text x="{(M["l"]+W-M["r"])/2:.0f}" y="{H-6}" text-anchor="middle" font-size="12.5" fill="#334155" font-weight="650">{x_label}</text>')
     svg_parts.append(f'<text x="16" y="{(M["t"]+H-M["b"])/2:.0f}" transform="rotate(-90 16 {(M["t"]+H-M["b"])/2:.0f})" text-anchor="middle" font-size="12.5" fill="#334155" font-weight="650">{axis_label}</text>')
-    svg_parts.append('<line x1="150" y1="78" x2="92" y2="42" stroke="#0f766e" stroke-width="1.6" marker-end="url(#arrow)"/>')
-    svg_parts.append('<text x="156" y="82" font-size="11.5" fill="#0f766e" font-weight="700">理想方向：左上 ↖</text>')
+    if ideal:
+        svg_parts.append('<line x1="150" y1="78" x2="92" y2="42" stroke="#0f766e" stroke-width="1.6" marker-end="url(#arrow)"/>')
+        svg_parts.append('<text x="156" y="82" font-size="11.5" fill="#0f766e" font-weight="700">理想方向：左上 ↖</text>')
     if frontier:
-        pts_str = " ".join(f'{x(d["cost"]):.1f},{y(d["intel"]):.1f}' for d in frontier)
+        pts_str = " ".join(f'{x(d[x_key]):.1f},{y(d["intel"]):.1f}' for d in frontier)
         svg_parts.append(f'<polyline points="{pts_str}" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>')
     for p in stale_pts:
-        cx, cy = x(p["cost"]), y(p["intel"])
+        cx, cy = x(p[x_key]), y(p["intel"])
         href = icons.get(p["brand"], icons.get("unknown", ""))
         svg_parts.append(f'<g transform="translate({cx:.1f} {cy:.1f})" opacity="0.85">')
         svg_parts.append('<circle r="15" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4 3"/>')
@@ -268,7 +303,7 @@ def build_pareto_svg(pts, stale_pts, frontier, refs, xMax, icons, ycfg, axis_lab
         svg_parts.append("</g>")
     ordered = [p for p in pts if not p["pareto"]] + frontier
     for p in ordered:
-        cx, cy = x(p["cost"]), y(p["intel"])
+        cx, cy = x(p[x_key]), y(p["intel"])
         stroke = "#ea580c" if p["pareto"] else "#cbd5e1"
         sw = "3.6" if p["pareto"] else "1.4"
         badge_color = {"多模态": "#2563eb", "纯文字": "#0f766e"}.get(p["modality"], "#94a3b8")
@@ -414,6 +449,15 @@ def build_oc_card(date, quota, metric, mdoc, icons):
     stat_label = metric_def["stat"]
     src_name, src_url = metric_def["source"]
     pts, stale_pts, frontier, refs, xMax_global, base_model = build_oc_dataset(date, quota, metric, mdoc)
+    # 横轴直接画「每 5 小时请求数」（真实数值，不再归一化）：两轴都是越大越好，右上为优
+    # 定义域取整份快照的配额范围（而不是本口径有分的那些），保证三张卡横轴完全一致
+    quota_vals = [r["requests_per_5h"] for r in quota["snapshots"][max(quota["snapshots"])]["models"] if r["requests_per_5h"]]
+    # 两端各留一点余量，避免 98 次这种贴近整十倍的极值把定义域撑出一整段空白
+    x_lo = min(quota_vals) / 1.3
+    x_hi = max(quota_vals) * 1.15
+    xcfg = {"key": "requests", "lo": x_lo, "hi": x_hi,
+            "ticks": _log_ticks(x_lo, x_hi), "fmt": fmt_requests,
+            "label": "每 5 小时请求数（越多越好 · 对数刻度）"}
     ycfg = metric_y_range([p["intel"] for p in pts] + [p["intel"] for p in stale_pts])
     stale_asof = max((s.get("asof") or "" for s in stale_pts), default="")
     stale_badge = f" · {len(stale_pts)} 个停更" if stale_pts else ""
@@ -421,7 +465,7 @@ def build_oc_card(date, quota, metric, mdoc, icons):
     label = quota["snapshots"][date].get("label", "")
     snapshot_tag = " · 今日快照" if label == "今日" else ""
     count, fcount = len(pts), len(frontier)
-    svg_str = build_pareto_svg(pts, stale_pts, frontier, refs, xMax_global, icons, ycfg, unit_label, fmt_value, missing_label)
+    svg_str = build_pareto_svg(pts, stale_pts, frontier, refs, xMax_global, icons, ycfg, unit_label, fmt_value, missing_label, xcfg=xcfg, ideal=False)
     missing = sorted(r["model"] for r in refs if not r["free"])
     # 分榜名单不在卡面罗列（AIHOT 一挂就是 18 个名字），只留计数，细节看站点
     no_score_badge = f" · {len(missing)} 个无分" if missing else ""
@@ -437,9 +481,9 @@ def build_oc_card(date, quota, metric, mdoc, icons):
     <div class="rank gold">0{i+1}</div>
     <div class="winner-head">
       <div class="avatar"><img src="{icons.get(p["brand"], icons.get("unknown",""))}" alt="{p["model"]}"></div>
-      <div><div class="winner-name">{p["model"]}</div><div class="winner-meta"><span class="tag {mod_cls}">{mod_glyph}</span> {bname} · {p["requests"]:,} 次/5h</div></div>
+      <div><div class="winner-name">{p["model"]}</div><div class="winner-meta"><span class="tag {mod_cls}">{mod_glyph}</span> {bname}</div></div>
     </div>
-    <div class="winner-stats"><div class="stat cost"><label>相对成本</label><strong>{p["cost"]:.2f}</strong></div><div class="stat intel"><label>{stat_label}</label><strong>{fmt_value(p["intel"])}</strong></div></div>
+    <div class="winner-stats"><div class="stat quota"><label>每 5 小时</label><strong>{p["requests"]:,}<span class="unit">次</span></strong></div><div class="stat intel"><label>{stat_label}</label><strong>{fmt_value(p["intel"])}</strong></div></div>
   </div>'''
     return f'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -466,6 +510,7 @@ h1 .dim{{color:#334155;font-weight:800}}
 .chart-box{{margin:24px 40px 0}}
 .chart-legend{{display:flex;gap:20px;flex-wrap:wrap;align-items:center;padding:0 0 6px;color:#475569;font-size:12.5px;font-weight:600}}
 .legend-front{{display:inline-flex;align-items:center;gap:5px;margin-right:6px}}
+.legend-hint{{margin-left:auto;color:#94a3b8;font-weight:600}}
 .dot{{width:14px;height:14px;border-radius:50%;border:2.5px solid var(--orange);background:#fff;display:inline-block}}.line{{width:18px;height:3px;border-radius:2px;background:var(--orange);display:inline-block}}.dot-stale{{width:14px;height:14px;border-radius:50%;border:2px dashed #94a3b8;background:#fff;display:inline-block}}
 .legend-m{{width:16px;height:16px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}}
 .legend-t{{width:16px;height:16px;border-radius:50%;background:var(--teal);color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}}
@@ -478,7 +523,7 @@ h1 .dim{{color:#334155;font-weight:800}}
 .winner-name{{font-weight:800;font-size:15px;line-height:1.25}}.winner-meta{{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;margin-top:3px;white-space:nowrap}}
 .tag{{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;color:#fff;font-size:9px;font-weight:800}}.tag.m{{background:var(--blue)}}.tag.t{{background:var(--teal)}}.tag.u{{background:#94a3b8}}
 .winner-stats{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px;background:#f8fafc;border-radius:12px;padding:11px 12px}}
-.stat label{{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;font-weight:700}}.stat strong{{display:block;font-size:18px;line-height:1.1;margin-top:2px;letter-spacing:-.02em}}.stat.cost strong{{color:var(--orange)}}.stat.intel strong{{color:var(--accent)}}.no-score{{padding:6px 6px 4px;font-size:11.5px;color:#94a3b8;line-height:1.5}}
+.stat label{{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;font-weight:700}}.stat strong{{display:block;font-size:18px;line-height:1.1;margin-top:2px;letter-spacing:-.02em}}.stat.quota strong{{color:var(--ink)}}.stat strong .unit{{font-size:12px;font-weight:650;color:#94a3b8;margin-left:3px;letter-spacing:0}}.stat.intel strong{{color:var(--accent)}}.no-score{{padding:6px 6px 4px;font-size:11.5px;color:#94a3b8;line-height:1.5}}
 .foot{{padding:16px 32px 22px;display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap;color:#94a3b8;font-size:11.5px;line-height:1.6;border-top:1px solid #f1f5f9;margin-top:20px}}.foot a{{color:#64748b;text-decoration:none;border-bottom:1px dashed #cbd5e1}}
 .hash{{display:flex;gap:8px;flex-wrap:wrap}}.hash span{{background:#f1f5f9;border:1px solid #e2e8f0;color:#475569;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:600}}
 @media(max-width:720px){{.card-head{{flex-direction:column}}.winners{{grid-template-columns:1fr}}.chart-box{{margin-left:16px;margin-right:16px}}}}
@@ -491,9 +536,10 @@ h1 .dim{{color:#334155;font-weight:800}}
 <span class="legend-front"><i class="dot"></i><i class="line"></i> 帕累托最优</span>
 {stale_legend}
 <span style="display:inline-flex;gap:6px;align-items:center"><i class="legend-m">M</i> 多模态 <i class="legend-t">T</i> 纯文字 <i class="legend-u">?</i> 未知</span>
+<span class="legend-hint">右上更强 · 更划算</span>
 </div>
 {svg_str}</div><div class="winners">{winners_html}</div>
-<div class="foot"><div><a href="https://opencode.ai/console/go">OpenCode Go 快照</a> · <a href="{src_url}">{src_name}</a> · 相对成本 1.0 = {base_model["model"]} {base_model["requests_per_5h"]:,} 次/5h</div>
+<div class="foot"><div><a href="https://opencode.ai/console/go">OpenCode Go 快照</a> · <a href="{src_url}">{src_name}</a> · 配额为官网估算的每 5 小时可发请求数</div>
 <div><a href="https://github.com/Jst-Well-Dan/opencode-go-model-pareto">GitHub: Jst-Well-Dan/opencode-go-model-pareto</a></div>
 </div></div></div></body></html>''', frontier
 
