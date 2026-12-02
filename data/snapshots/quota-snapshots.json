@@ -11190,6 +11190,6 @@
     }
   },
   "source_url": "https://opencode.ai/console/go",
-  "last_fetched_at": "2026-12-02T08:27:38.735565+00:00",
+  "last_fetched_at": "2026-12-02T08:29:15.117998+00:00",
   "source_note": "配额来自 console Go 页的 Est. requests / 5 hr（Go 单档）；官网自 2026-11 起不再公布周/月请求数，按其规则（5 小时 = 月度 20%、每周 = 月度 50%）由 5 小时值推算：周 = 5h×2.5，月 = 5h×5。模型清单/单价/上下文/模态来自 /inference/go/v1/models。"
 }
