@@ -66,6 +66,12 @@ METRIC_DEFS = {
         "fmt_axis": lambda v: f"{v:g}",
         "source": ("AA Index", "https://artificialanalysis.ai/leaderboards/models"),
         "missing": "AA 分",
+        # 卡片身份：指标名当主标题，配一套独立强调色（不与 M/T 模态徽标抢色）
+        "headline": "AA 智力",
+        "accent": "#0f766e",
+        "accent_soft": "#f0fdfa",
+        "accent_line": "#99f6e4",
+        "pill": "AA Index 榜单",
     },
     "lm": {
         "label": "Agent 分", "stat": "Agent 分", "short": "LMArena", "unit": "LMArena Agent Score",
@@ -75,6 +81,11 @@ METRIC_DEFS = {
         "fmt_axis": lambda v: ("0.000" if abs(v) < 5e-4 else f"{v:+.3f}"),
         "source": ("LMArena", "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset"),
         "missing": "Agent 分",
+        "headline": "LMArena Agent",
+        "accent": "#4338ca",
+        "accent_soft": "#eef2ff",
+        "accent_line": "#c7d2fe",
+        "pill": "LMArena Agent 榜",
     },
     "aihot": {
         "label": "AIHOT 评分", "stat": "AIHOT 评分", "short": "AIHOT", "unit": "AIHOT 综合评分",
@@ -84,6 +95,11 @@ METRIC_DEFS = {
         "fmt_axis": lambda v: f"{v:g}",
         "source": ("AIHOT 榜", "https://aihot.news/leaderboard"),
         "missing": "AIHOT 分",
+        "headline": "AIHOT 综合",
+        "accent": "#b45309",
+        "accent_soft": "#fffbeb",
+        "accent_line": "#fde68a",
+        "pill": "AIHOT 综合榜",
     },
 }
 METRIC_ORDER = ["aa", "lm", "aihot"]
@@ -208,7 +224,8 @@ def _infer_goat_brand(m: str) -> str:
 
 # ---------- SVG helpers ----------
 def build_pareto_svg(pts, stale_pts, frontier, refs, xMax, icons, ycfg, axis_label, fmt_value, missing_label, W=1000, H=420):
-    M = {"l": 74, "r": 18, "t": 26, "b": 42}
+    # 右/下留白要盖住 17px 圆圈 + 右下角 7px 模态徽标，否则最右侧点被 viewBox 裁掉
+    M = {"l": 74, "r": 38, "t": 26, "b": 42}
     yMin, yMax, ticks = ycfg
     fmt_axis = None
     for d in METRIC_DEFS.values():
@@ -263,13 +280,18 @@ def build_pareto_svg(pts, stale_pts, frontier, refs, xMax, icons, ycfg, axis_lab
         svg_parts.append(f'<circle cx="12" cy="12" r="7.2" fill="{badge_color}" stroke="#fff" stroke-width="1.4"/>')
         svg_parts.append(f'<text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="8.5" font-weight="800" fill="#fff" font-family="system-ui">{badge_mark}</text>')
         svg_parts.append("</g>")
-    for d in [r for r in refs if r["free"]]:
-        cx = M["l"]
-        svg_parts.append(f'<g transform="translate({cx:.1f} {H-M["b"]})">')
-        svg_parts.append('<circle r="12" fill="#fff" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="3 3"/>')
-        svg_parts.append(f'<image href="{icons.get(d["brand"], icons.get("unknown",""))}" x="-7.5" y="-7.5" width="15" height="15" opacity="0.55" preserveAspectRatio="xMidYMid meet"/>')
-        svg_parts.append('<text x="18" y="4" font-size="10" font-weight="600" fill="#94a3b8" font-family="system-ui">免费 · 不限</text>')
-        svg_parts.append("</g>")
+    # 免费/不限的模型没有成本坐标：在图内左下角单独一条“泳道”，不与坐标轴标签打架
+    free_refs = [r for r in refs if r["free"]]
+    if free_refs:
+        fy = H - M["b"] - 26
+        for i, d in enumerate(free_refs):
+            cx = M["l"] + 26 + i * 34
+            svg_parts.append(f'<g transform="translate({cx:.1f} {fy:.1f})">')
+            svg_parts.append('<circle r="12" fill="#fff" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="3 3"/>')
+            svg_parts.append(f'<image href="{icons.get(d["brand"], icons.get("unknown",""))}" x="-7.5" y="-7.5" width="15" height="15" opacity="0.55" preserveAspectRatio="xMidYMid meet"/>')
+            svg_parts.append("</g>")
+        label_x = M["l"] + 26 + len(free_refs) * 34 + 4
+        svg_parts.append(f'<text x="{label_x:.0f}" y="{fy + 4:.1f}" font-size="10.5" font-weight="600" fill="#94a3b8" font-family="system-ui">免费 · 不限（无配额成本）</text>')
     svg_parts.append("</svg>")
     return "\n".join(svg_parts)
 
@@ -387,41 +409,37 @@ def build_oc_dataset(date, quota, metric, mdoc):
 def build_oc_card(date, quota, metric, mdoc, icons):
     metric_def = METRIC_DEFS[metric]
     unit_label = metric_def["unit"]
+    headline = metric_def["headline"]
     fmt_value, missing_label = metric_def["fmt"], metric_def["missing"]
     stat_label = metric_def["stat"]
     src_name, src_url = metric_def["source"]
     pts, stale_pts, frontier, refs, xMax_global, base_model = build_oc_dataset(date, quota, metric, mdoc)
     ycfg = metric_y_range([p["intel"] for p in pts] + [p["intel"] for p in stale_pts])
     stale_asof = max((s.get("asof") or "" for s in stale_pts), default="")
-    stale_badge = f' · {len(stale_pts)} 停更' if stale_pts else ""
-    stale_legend = ('<span style="display:inline-flex;gap:6px;align-items:center"><i class="dot-stale"></i> 已停更（不参与最优）</span>' if stale_pts else "")
-    stale_sub = " · 灰虚线圈为已停更的旧分（不参与最优）" if stale_pts else ""
-    stale_foot = (f' · {len(stale_pts)} 个模型指标已停更（灰虚线圈，最后更新于 {stale_asof}，不参与最优）' if stale_pts else "")
+    stale_badge = f" · {len(stale_pts)} 个停更" if stale_pts else ""
+    stale_legend = ('<span style="display:inline-flex;gap:6px;align-items:center"><i class="dot-stale"></i> 已停更（不计入）</span>' if stale_pts else "")
     label = quota["snapshots"][date].get("label", "")
-    badge_label = f"{label}快照" if label == "今日" else (label or date)
+    snapshot_tag = " · 今日快照" if label == "今日" else ""
     count, fcount = len(pts), len(frontier)
     svg_str = build_pareto_svg(pts, stale_pts, frontier, refs, xMax_global, icons, ycfg, unit_label, fmt_value, missing_label)
     missing = sorted(r["model"] for r in refs if not r["free"])
-    if missing:
-        shown = "、".join(missing[:6]) + (f" 等 {len(missing)} 个" if len(missing) > 6 else "")
-        no_score_html = f'<div class="no-score">无 {missing_label}（{len(missing)}）：{shown}</div>'
-        no_score_badge = f" · {len(missing)} 无分"
-    else:
-        no_score_html, no_score_badge = "", ""
+    # 分榜名单不在卡面罗列（AIHOT 一挂就是 18 个名字），只留计数，细节看站点
+    no_score_badge = f" · {len(missing)} 个无分" if missing else ""
     # winners
     brand_meta = {"muse": "Meta", "zhipu": "智谱", "kimi": "月之暗面", "qwen": "阿里", "deepseek": "深度求索", "grok": "xAI", "openai": "OpenAI", "xiaomimimo": "小米", "minimax": "MiniMax", "hunyuan": "腾讯"}
     winners_html = ""
     for i, p in enumerate(frontier[:3]):
         bname = brand_meta.get(p["brand"], p["brand"])
+        mod_cls = "m" if p["modality"] == "多模态" else ("t" if p["modality"] == "纯文字" else "u")
+        mod_glyph = {"多模态": "M", "纯文字": "T"}.get(p["modality"], "?")
         winners_html += f'''
   <div class="winner optimal">
     <div class="rank gold">0{i+1}</div>
     <div class="winner-head">
       <div class="avatar"><img src="{icons.get(p["brand"], icons.get("unknown",""))}" alt="{p["model"]}"></div>
-      <div><div class="winner-name">{p["model"]}</div><div class="winner-meta"><span class="tag {"m" if p["modality"]=="多模态" else ("t" if p["modality"]=="纯文字" else "u")}">{"M" if p["modality"]=="多模态" else ("T" if p["modality"]=="纯文字" else "?")}</span> {p["modality"]} · {bname}</div></div>
+      <div><div class="winner-name">{p["model"]}</div><div class="winner-meta"><span class="tag {mod_cls}">{mod_glyph}</span> {bname} · {p["requests"]:,} 次/5h</div></div>
     </div>
     <div class="winner-stats"><div class="stat cost"><label>相对成本</label><strong>{p["cost"]:.2f}</strong></div><div class="stat intel"><label>{stat_label}</label><strong>{fmt_value(p["intel"])}</strong></div></div>
-    <div class="winner-note">配额 <b>{p["requests"]:,} / 5h</b> · {stat_label} {fmt_value(p["intel"])}</div>
   </div>'''
     return f'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -435,49 +453,48 @@ body{{font:14px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft 
 .shell{{width:min(1080px,100%)}}.hint{{text-align:center;color:#94a3b8;font-size:13px;margin:0 0 14px;letter-spacing:.02em}}
 .card{{width:1080px;max-width:100%;background:#fff;border-radius:28px;overflow:hidden;box-shadow:0 24px 64px rgba(15,23,42,.14),0 2px 10px rgba(15,23,42,.06);border:1px solid #e6eef6}}
 .card-top{{height:6px;background:linear-gradient(90deg,#0f766e 0%,#2563eb 55%,#ea580c 100%)}}
-.card-head{{padding:34px 40px 0;display:flex;justify-content:space-between;gap:20px;align-items:flex-start}}
-.eyebrow{{font-size:12.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--teal);font-weight:800}}
-h1{{margin:6px 0 0;font-size:34px;line-height:1.15;letter-spacing:-.03em;font-weight:850}}
-h1 span{{background:linear-gradient(90deg,#0f172a 0%,#334155 100%);-webkit-background-clip:text;background-clip:text;color:transparent}}
-.sub{{margin:10px 0 0;color:#475569;font-size:14.5px;line-height:1.6;max-width:620px}}
-.badges{{display:flex;flex-direction:column;gap:10px;align-items:flex-end;flex:none}}
-.badge-date{{display:inline-flex;align-items:center;gap:8px;background:#0f172a;color:#fff;border-radius:999px;padding:9px 14px;font-weight:700;font-size:13.5px;letter-spacing:.02em}}
-.badge-date i{{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 6px rgba(34,197,94,.18);display:inline-block}}
-.badge-10{{display:inline-flex;align-items:center;gap:6px;background:#f1f5f9;border:1px solid #e2e8f0;color:#334155;border-radius:999px;padding:7px 12px;font-size:12.5px;font-weight:650}}
-.chart-box{{margin:22px 32px 0;background:linear-gradient(180deg,#fbfdff 0%,#f8fafc 100%);border:1px solid #e6eef6;border-radius:20px;padding:14px 14px 6px}}
-.chart-legend{{display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:0 8px 10px;color:#475569;font-size:12.5px}}
+.card-head{{padding:36px 40px 0;display:flex;justify-content:space-between;gap:24px;align-items:flex-start}}
+.eyebrow{{font-size:12.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--teal);font-weight:800}}
+h1{{margin:9px 0 0;font-size:41px;line-height:1.08;letter-spacing:-.035em;font-weight:850;color:var(--ink);white-space:nowrap}}
+h1 .metric{{color:var(--accent)}}
+h1 .times{{color:#cbd5e1;font-weight:600;padding:0 11px}}
+h1 .dim{{color:#334155;font-weight:800}}
+.stat-line{{margin:11px 0 0;color:#64748b;font-size:13.5px;font-weight:600;letter-spacing:.01em}}
+.stat-line b{{color:#0f172a;font-weight:800}}
+.badge-metric{{display:inline-flex;align-items:center;gap:8px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);border-radius:999px;padding:10px 16px;font-size:13px;font-weight:750;letter-spacing:.02em;flex:none;white-space:nowrap;margin-top:6px}}
+.badge-metric i{{width:7px;height:7px;border-radius:50%;background:var(--accent);display:inline-block}}
+.chart-box{{margin:24px 40px 0}}
+.chart-legend{{display:flex;gap:20px;flex-wrap:wrap;align-items:center;padding:0 0 6px;color:#475569;font-size:12.5px;font-weight:600}}
+.legend-front{{display:inline-flex;align-items:center;gap:5px;margin-right:6px}}
 .dot{{width:14px;height:14px;border-radius:50%;border:2.5px solid var(--orange);background:#fff;display:inline-block}}.line{{width:18px;height:3px;border-radius:2px;background:var(--orange);display:inline-block}}.dot-stale{{width:14px;height:14px;border-radius:50%;border:2px dashed #94a3b8;background:#fff;display:inline-block}}
 .legend-m{{width:16px;height:16px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}}
 .legend-t{{width:16px;height:16px;border-radius:50%;background:var(--teal);color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}}
 .legend-u{{width:16px;height:16px;border-radius:50%;background:#94a3b8;color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}}
 .winners{{padding:18px 32px 0;display:grid;grid-template-columns:repeat({max(1, min(fcount, 3))},1fr);gap:14px}}
-.winner{{position:relative;background:#fff;border:1.5px solid #e2e8f0;border-radius:18px;padding:16px 16px 14px;overflow:hidden}}
-.winner.optimal{{border-color:#fed7aa;box-shadow:0 8px 20px rgba(234,88,12,.10)}}.winner.optimal::before{{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,#ea580c,#f59e0b)}}
+.winner{{position:relative;background:#fff;border:1px solid #e8eef5;border-radius:16px;padding:16px 16px 15px}}
+.winner.optimal{{border-color:#f3d7bd;box-shadow:0 1px 2px rgba(15,23,42,.04)}}
 .rank{{position:absolute;top:12px;right:12px;width:28px;height:28px;border-radius:50%;background:#0f172a;color:#fff;display:grid;place-items:center;font-size:12px;font-weight:800}}.rank.gold{{background:linear-gradient(135deg,#ea580c,#f59e0b)}}
 .winner-head{{display:flex;gap:12px;align-items:center}}.avatar{{width:44px;height:44px;border-radius:50%;background:#fff;border:1.5px solid #e2e8f0;display:grid;place-items:center;overflow:hidden;flex:none;padding:6px}}.avatar img{{width:100%;height:100%;object-fit:contain}}
-.winner-name{{font-weight:800;font-size:15px;line-height:1.25}}.winner-meta{{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;margin-top:2px}}
+.winner-name{{font-weight:800;font-size:15px;line-height:1.25}}.winner-meta{{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;margin-top:3px;white-space:nowrap}}
 .tag{{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;color:#fff;font-size:9px;font-weight:800}}.tag.m{{background:var(--blue)}}.tag.t{{background:var(--teal)}}.tag.u{{background:#94a3b8}}
 .winner-stats{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px;background:#f8fafc;border-radius:12px;padding:11px 12px}}
-.stat label{{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;font-weight:700}}.stat strong{{display:block;font-size:18px;line-height:1.1;margin-top:2px;letter-spacing:-.02em}}.stat.cost strong{{color:var(--orange)}}.stat.intel strong{{color:var(--teal)}}.winner-note{{margin-top:10px;font-size:12px;color:#64748b;line-height:1.5}}.no-score{{padding:6px 6px 4px;font-size:11.5px;color:#94a3b8;line-height:1.5}}
-.foot{{padding:16px 32px 22px;display:flex;justify-content:space-between;gap:16px;align-items:flex-end;color:#94a3b8;font-size:11.5px;line-height:1.6;border-top:1px solid #f1f5f9;margin-top:18px}}.foot a{{color:#64748b;text-decoration:none;border-bottom:1px dashed #cbd5e1}}
+.stat label{{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;font-weight:700}}.stat strong{{display:block;font-size:18px;line-height:1.1;margin-top:2px;letter-spacing:-.02em}}.stat.cost strong{{color:var(--orange)}}.stat.intel strong{{color:var(--accent)}}.no-score{{padding:6px 6px 4px;font-size:11.5px;color:#94a3b8;line-height:1.5}}
+.foot{{padding:16px 32px 22px;display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap;color:#94a3b8;font-size:11.5px;line-height:1.6;border-top:1px solid #f1f5f9;margin-top:20px}}.foot a{{color:#64748b;text-decoration:none;border-bottom:1px dashed #cbd5e1}}
 .hash{{display:flex;gap:8px;flex-wrap:wrap}}.hash span{{background:#f1f5f9;border:1px solid #e2e8f0;color:#475569;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:600}}
 @media(max-width:720px){{.card-head{{flex-direction:column}}.winners{{grid-template-columns:1fr}}.chart-box{{margin-left:16px;margin-right:16px}}}}
-</style></head><body><div class="shell"><p class="hint">长按 / 右键保存图片分享 · 1080px 竖版卡片 · 数据截至 {date}</p>
-<div class="card" id="capture"><div class="card-top"></div>
-<div class="card-head"><div><div class="eyebrow">OpenCode Go · Pareto Optimal</div><h1>OpenCode Go · {date} · <span>智力 × 配额成本</span> 帕累托最优</h1>
-<p class="sub">纵轴 <b>{unit_label}</b>（越高越好）· 横轴 <b>相对配额成本</b>（越低越好，<b>配额最多者 = 1.0</b>）<br>橙色外环与连线为帕累托最优集合{stale_sub} · 左上为理想方向</p></div>
-<div class="badges"><div class="badge-date"><i></i> {badge_label} </div><div class="badge-10">{count} 有效 · {fcount} 帕累托最优{stale_badge}{no_score_badge}</div></div></div>
+</style></head><body><div class="shell"><p class="hint">长按 / 右键保存图片分享 · 1080px 卡片 · 数据截至 {date}</p>
+<div class="card" id="capture" style="--accent:{metric_def['accent']};--accent-soft:{metric_def['accent_soft']};--accent-line:{metric_def['accent_line']}"><div class="card-top"></div>
+<div class="card-head"><div><div class="eyebrow">OpenCode Go · 帕累托最优 · {date}{snapshot_tag}</div><h1><span class="metric">{headline}</span><span class="times">×</span><span class="dim">配额成本</span></h1>
+<p class="stat-line">{count} 个有分 · <b>{fcount}</b> 个帕累托最优{stale_badge}{no_score_badge}</p></div>
+<div class="badge-metric"><i></i>{metric_def['pill']}</div></div>
 <div class="chart-box"><div class="chart-legend">
-<span style="display:inline-flex;gap:6px;align-items:center"><i class="dot"></i> 帕累托最优</span>
-<span style="display:inline-flex;gap:6px;align-items:center"><i class="line"></i> 最优前沿</span>
+<span class="legend-front"><i class="dot"></i><i class="line"></i> 帕累托最优</span>
 {stale_legend}
-<span style="display:inline-flex;gap:6px;align-items:center"><i class="legend-m">M</i> 多模态</span>
-<span style="display:inline-flex;gap:6px;align-items:center"><i class="legend-t">T</i> 纯文字</span>
-<span style="display:inline-flex;gap:6px;align-items:center"><i class="legend-u">?</i> 模态未知</span>
-<span style="margin-left:auto;color:#94a3b8">对数刻度 · 基准 {base_model["model"]} ({base_model["requests_per_5h"]:,} / 5h)</span></div>
-{svg_str}{no_score_html}</div><div class="winners">{winners_html}</div>
-<div class="foot"><div>数据来源：<a href="https://opencode.ai/console/go">OpenCode Go</a> 用量快照 &amp; <a href="{src_url}">{src_name}</a> · 相对成本以配额最多者为 1.0{stale_foot}<br>
-生成时间 {date} · 已嵌入全部数据，无需联网 · <span style="color:#64748b">index.html</span> · <a href="https://github.com/Jst-Well-Dan/opencode-go-model-pareto" style="color:#0f766e;font-weight:650;text-decoration:none;border-bottom:1px dashed #99f6e4">GitHub: Jst-Well-Dan/opencode-go-model-pareto</a></div>
+<span style="display:inline-flex;gap:6px;align-items:center"><i class="legend-m">M</i> 多模态 <i class="legend-t">T</i> 纯文字 <i class="legend-u">?</i> 未知</span>
+</div>
+{svg_str}</div><div class="winners">{winners_html}</div>
+<div class="foot"><div><a href="https://opencode.ai/console/go">OpenCode Go 快照</a> · <a href="{src_url}">{src_name}</a> · 相对成本 1.0 = {base_model["model"]} {base_model["requests_per_5h"]:,} 次/5h</div>
+<div><a href="https://github.com/Jst-Well-Dan/opencode-go-model-pareto">GitHub: Jst-Well-Dan/opencode-go-model-pareto</a></div>
 </div></div></div></body></html>''', frontier
 
 
