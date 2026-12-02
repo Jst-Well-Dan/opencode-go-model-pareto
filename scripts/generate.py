@@ -53,24 +53,6 @@ def load(p: Path):
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def _nice_floor(v: float) -> float:
-    """1-2-5 取整下界（对数轴定义域用）。"""
-    if v <= 0:
-        return v
-    exp = math.floor(math.log10(v))
-    f = v / 10 ** exp
-    return (5 if f >= 5 else (2 if f >= 2 else 1)) * 10 ** exp
-
-
-def _nice_ceil(v: float) -> float:
-    """1-2-5 取整上界。"""
-    if v <= 0:
-        return v
-    exp = math.floor(math.log10(v))
-    f = v / 10 ** exp
-    return (1 if f <= 1 else (2 if f <= 2 else (5 if f <= 5 else 10))) * 10 ** exp
-
-
 def _clean_tick(v: float) -> float:
     return float(f"{v:.9g}")
 
@@ -86,7 +68,7 @@ def _log_ticks(lo: float, hi: float) -> list:
     return sorted(set(out))
 
 
-def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_path: Path, domain: str = "legacy", lmarena_path: Path = LMARENA_PATH, aihot_path: Path = AIHOT_PATH) -> None:
+def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_path: Path, lmarena_path: Path = LMARENA_PATH, aihot_path: Path = AIHOT_PATH) -> None:
     tpl = template_path.read_text(encoding="utf-8")
     oc_doc = load(oc_quota_path)
     aa_doc = load(aa_path)
@@ -152,9 +134,6 @@ def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_pat
                     allm.add(m)
         valid = [r.get("requests_per_5h") for r in first_rows if isinstance(r.get("requests_per_5h"), int)]
         live_ref = max(valid)
-        live_min = min(valid)
-        anchor_doc = oc_doc.get("normalization_reference") or {}
-        anchor = anchor_doc.get("requests_per_5h") if isinstance(anchor_doc.get("requests_per_5h"), int) else live_ref
         def score_rows(day):
             return {r["model"]: r for r in aa_rows_for_date(day)}
 
@@ -255,34 +234,14 @@ def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_pat
                 else:
                     normed.append({"requests": r.get("requests_per_5h"), "weekly": r.get("requests_per_week"), "monthly": r.get("requests_per_month"), "note": r.get("note")})
             quota_snapshots[d] = normed
-        norm_ref = oc_doc.get("normalization_reference", {"model": "配额最多者", "requests_per_5h": live_ref})
-        # 横轴定义域与刻度：legacy=历史行为（最新日 live 最大为 ref，左端固定 1）；
-        # pinned=全日期共用固定锚与全局定义域；adaptive=逐日独立 ref 与定义域。
-        all_reqs = [q["requests"] for d in dates for q in quota_snapshots[d]]
-        refs, domains, ticks = {}, {}, {}
-        for d in dates:
-            reqs = [q["requests"] for q in quota_snapshots[d]]
-            if domain == "adaptive":
-                day_valid = [q for q in reqs if isinstance(q, int)]
-                r = max(day_valid) if day_valid else live_ref
-            elif domain == "pinned":
-                r = anchor
-            else:
-                r = live_ref
-            refs[d] = r
-            if domain == "legacy":
-                lo, hi = 1, live_ref / live_min
-                ticks[d] = {"log": [1, 2, 5, 10, 20, 50, 100, 200, 300]}
-            else:
-                pool = reqs if domain == "adaptive" else all_reqs
-                costs = [r / q for q in pool if isinstance(q, int) and q > 0]
-                if costs:
-                    lo, hi = _nice_floor(min(costs)), _nice_ceil(max(costs))
-                else:
-                    lo, hi = 1, 2
-                ticks[d] = {"log": _log_ticks(lo, hi)}
-            domains[d] = [lo, hi]
-        x_config = {"basis": domain, "refs": refs, "domains": domains, "ticks": ticks}
+        # 横轴 = 每 5 小时请求数（官网原始量纲，对数刻度，越多越好）：
+        # 定义域取全部日期所有快照的并集并留一点余量，切日期时点的位移只反映真实配额变化，
+        # 不再掺「归一化基准」这层中间量（旧的 legacy/pinned/adaptive 三套归一化随之退休）。
+        all_requests = [q["requests"] for d in dates for q in quota_snapshots[d] if isinstance(q.get("requests"), int)]
+        if not all_requests:
+            raise ValueError("quota snapshots 里没有可用的 requests_per_5h，无法确定横轴定义域")
+        x_lo, x_hi = min(all_requests) / 1.3, max(all_requests) * 1.35
+        x_config = {"lo": round(x_lo, 2), "hi": round(x_hi, 2), "ticks": _log_ticks(x_lo, x_hi)}
         y_ticks = y_ticks_snapshots[dates[0]]
 
         def make_opts():
@@ -295,7 +254,7 @@ def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_pat
                 opts.append(f'<option value="{html.escape(d, quote=True)}"{sel}>{html.escape(d + suffix)}</option>')
             return "".join(opts)
 
-        return dict(y_min=y_min, y_max=y_max, base_data=base_data, quota_snapshots=quota_snapshots, score_snapshots=score_snapshots, y_ranges=y_ranges, y_ticks_snapshots=y_ticks_snapshots, dates=dates, norm_ref=norm_ref, y_ticks=y_ticks, date_opts=make_opts(), x_config=x_config, lm_score_snapshots=lm_score_snapshots, lm_y_ranges=lm_y_ranges, lm_y_ticks_snapshots=lm_y_ticks_snapshots, lm_y_min=lm_y_min, lm_y_max=lm_y_max, lm_y_ticks=lm_y_ticks, lm_available=bool(lm_dates), lm_meta_snapshots=lm_meta_snapshots, aa_meta_snapshots=aa_meta_snapshots, aa_note=aa_note,
+        return dict(y_min=y_min, y_max=y_max, base_data=base_data, quota_snapshots=quota_snapshots, score_snapshots=score_snapshots, y_ranges=y_ranges, y_ticks_snapshots=y_ticks_snapshots, dates=dates, y_ticks=y_ticks, date_opts=make_opts(), x_config=x_config, lm_score_snapshots=lm_score_snapshots, lm_y_ranges=lm_y_ranges, lm_y_ticks_snapshots=lm_y_ticks_snapshots, lm_y_min=lm_y_min, lm_y_max=lm_y_max, lm_y_ticks=lm_y_ticks, lm_available=bool(lm_dates), lm_meta_snapshots=lm_meta_snapshots, aa_meta_snapshots=aa_meta_snapshots, aa_note=aa_note,
                      aihot_score_snapshots=aihot_score_snapshots, aihot_meta_snapshots=aihot_meta_snapshots, aihot_y_ranges=aihot_y_ranges,
                      aihot_y_ticks_snapshots=aihot_y_ticks_snapshots, aihot_y_min=aihot_y_min, aihot_y_max=aihot_y_max,
                      aihot_y_ticks=aihot_y_ticks, aihot_available=bool(aihot_dates))
@@ -355,13 +314,6 @@ def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_pat
 
 
     oc_opts = oc_payload["date_opts"]
-    if domain == "pinned":
-        foot_basis = f"相对配额成本以{oc_payload['norm_ref'].get('model', '固定锚')} = 1.0 为固定基准"
-    elif domain == "adaptive":
-        foot_basis = "相对配额成本以当日配额最多者 = 1.0 为基准（各日期独立归一）"
-    else:
-        foot_basis = "相对配额成本以配额最多者 = 1.0 为基准"
-
     html_out = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -378,7 +330,7 @@ def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_pat
 <header class="site-header--centered">
   <div>
     <h1>OpenCode Go · <span class="nowrap">模型额度全景</span></h1>
-    <p class="lead">智力 × 成本帕累托最优解。日期可切换，文件离线可用。</p>
+    <p class="lead">智力 × 每 5 小时请求数。右上更强、更划算，点色点看详情。</p>
   </div>
   <div class="header-actions"><span class="links-label">源码与榜单</span><a class="github-link" href="https://github.com/Jst-Well-Dan/opencode-go-model-pareto" target="_blank" rel="noopener" aria-label="GitHub repository"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a><span class="links-divider" aria-hidden="true"></span><a class="github-link src" href="https://artificialanalysis.ai/leaderboards/models" target="_blank" rel="noopener" title="Artificial Analysis · Intelligence Index 榜单"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6.5 3.5h-3v9h9v-3"/><path d="M9.75 2.5h3.75v3.75"/><path d="M13.5 2.5 8.25 7.75"/></svg><span>AA 榜单</span></a><a class="github-link src" href="https://arena.ai/leaderboards/agent" target="_blank" rel="noopener" title="LMArena Agent 排行榜（arena.ai）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6.5 3.5h-3v9h9v-3"/><path d="M9.75 2.5h3.75v3.75"/><path d="M13.5 2.5 8.25 7.75"/></svg><span>LMArena</span></a><a class="github-link src" href="https://aihot.news/leaderboard" target="_blank" rel="noopener" title="AIHOT 模型榜（第三方评测综合分，仅前 30 名）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6.5 3.5h-3v9h9v-3"/><path d="M9.75 2.5h3.75v3.75"/><path d="M13.5 2.5 8.25 7.75"/></svg><span>AIHOT 榜</span></a><a class="github-link src" href="https://opencode.ai/console/go" target="_blank" rel="noopener" title="OpenCode Go 官方额度（Est. requests / 5 hr 与月度额度）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6.5 3.5h-3v9h9v-3"/><path d="M9.75 2.5h3.75v3.75"/><path d="M13.5 2.5 8.25 7.75"/></svg><span>Go 额度</span></a></div>
 </header>
@@ -386,17 +338,17 @@ def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_pat
 <!-- OC Pareto -->
 <section id="tab-oc">
 <section class="panel" aria-labelledby="chart-title-oc">
-<div class="chart-head"><div><div class="chart-title" id="chart-title-oc">模型效能分布</div></div><div class="controls"><div class="control-group"><label for="dateSelect-oc">数据日期</label><select id="dateSelect-oc">{oc_opts}</select></div><div class="control-group"><span>智力指标</span><button id="metricAA-oc" class="active" type="button" aria-pressed="true">AA智力</button><button id="metricLM-oc" type="button" aria-pressed="false">LMArena</button><button id="metricAIHOT-oc" type="button" aria-pressed="false">AIHOT</button></div></div></div>
+<div class="chart-head"><div><div class="chart-title" id="chart-title-oc">模型效能分布 <span style="font-weight:600;color:#64748b">· 右上更强更划算</span></div></div><div class="controls"><div class="control-group"><label for="dateSelect-oc">数据日期</label><select id="dateSelect-oc">{oc_opts}</select></div><div class="control-group"><span>智力指标</span><button id="metricAA-oc" class="active" type="button" aria-pressed="true">AA智力</button><button id="metricLM-oc" type="button" aria-pressed="false">LMArena</button><button id="metricAIHOT-oc" type="button" aria-pressed="false">AIHOT</button></div></div></div>
 <div class="timeline" id="timeline-oc"><button id="prevBtn-oc" class="pill" type="button">◀</button><input type="range" id="dateRange-oc"><button id="nextBtn-oc" class="pill" type="button">▶</button><span class="date-chip" id="dateChip-oc"></span></div>
 <div class="legend"><span class="legend-key"><i class="ring-key"></i><i class="line-key"></i>橙色：帕累托最优</span><span class="legend-key"><i class="badge-key multi">M</i>多模态</span><span class="legend-key"><i class="badge-key text">T</i>纯文字</span><span class="legend-key"><i class="badge-key unknown">?</i>模态未知（AA 未收录）</span><span class="legend-key"><i class="ref-key"></i>虚线头像：无当前指标分</span><span class="legend-key"><i class="ref-key"></i>灰虚线圈：指标已停更的旧分（仅参考，不参与最优）</span></div>
 <details class="filter-panel" id="filterPanel-oc"><summary class="filter-summary" id="filterSummary-oc"><span class="bar-accent"></span><span class="bar-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 3h12l-4.5 5.2V12l-3 1.5V8.2L2 3z"/></svg></span><b>模型筛选</b><span class="bar-sub">按公司分组</span><span class="pill" id="filterCount-oc"></span><span class="sum-chev">▾</span></summary><div class="filter-inner"><div class="toolbar"><button id="filterAll-oc" type="button">全选</button><button id="filterReset-oc" type="button">重置</button><input class="search" id="filterSearch-oc" placeholder="搜索模型，如 muse…"><span class="count" id="filterCountInner-oc"></span></div><div class="groups" id="filterGroups-oc"></div></div></details>
-<div class="chart-wrap" id="chartWrap-oc"><svg class="chart" id="chart-oc" viewBox="0 0 1080 560" role="img"><title>智力指数与相对配额成本散点图</title></svg><div class="tooltip" id="tooltip-oc" role="status" aria-live="polite"></div></div>
+<div class="chart-wrap" id="chartWrap-oc"><svg class="chart" id="chart-oc" viewBox="0 0 1080 560" role="img"><title>智力指数与每 5 小时请求数散点图</title></svg><div class="tooltip" id="tooltip-oc" role="status" aria-live="polite"></div></div>
 </section>
 <div class="below">
-<section class="panel summary"><h2>帕累托最优解（按成本由低到高）</h2><div class="cards" id="cards-oc"></div></section>
-<aside class="panel missing" id="missingPanel-oc"><h2>缺失数据</h2><div class="missing-row" id="missingRow-oc"></div><p id="missingNote-oc">AA Index 截至 <strong id="missingDate-oc"></strong> 无匹配，智力指数为空（相对成本见横轴虚线头像）；指标补齐后方可判断是否最优。</p></aside>
+<section class="panel summary"><h2>帕累托最优解（按每 5 小时配额由多到少）</h2><div class="cards" id="cards-oc"></div></section>
+<aside class="panel missing" id="missingPanel-oc"><h2>缺失数据</h2><div class="missing-row" id="missingRow-oc"></div><p id="missingNote-oc">AA Index 截至 <strong id="missingDate-oc"></strong> 无匹配，智力指数为空（横轴虚线头像为其配额位置）；指标补齐后方可判断是否最优。</p></aside>
 </div>
-<p class="foot">数据：<a class="src-link" href="https://opencode.ai/console/go" target="_blank" rel="noopener">Go 用量快照</a> · <a class="src-link" href="https://artificialanalysis.ai/leaderboards/models" target="_blank" rel="noopener">AA Index</a> · <a class="src-link" href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" target="_blank" rel="noopener">LMArena</a> · <a class="src-link" href="https://aihot.news/leaderboard" target="_blank" rel="noopener" title="AIHOT 模型榜（第三方评测综合分，仅前 30 名）">AIHOT</a>，{foot_basis}（当前 <span id="footRef-oc"></span>）。{oc_payload['aa_note']}图标已嵌入，离线可用。</p>
+<p class="foot">数据：<a class="src-link" href="https://opencode.ai/console/go" target="_blank" rel="noopener">Go 用量快照</a> · <a class="src-link" href="https://artificialanalysis.ai/leaderboards/models" target="_blank" rel="noopener">AA Index</a> · <a class="src-link" href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" target="_blank" rel="noopener">LMArena</a> · <a class="src-link" href="https://aihot.news/leaderboard" target="_blank" rel="noopener" title="AIHOT 模型榜（第三方评测综合分，仅前 30 名）">AIHOT</a>。横轴为官方估算的每 5 小时可发请求数（对数刻度，越多越划算）。{oc_payload['aa_note']}图标已嵌入，离线可用。</p>
 </section>
 
 
@@ -406,12 +358,12 @@ def generate(template_path: Path, oc_quota_path: Path, aa_path: Path, output_pat
 """
 
     PARETO_FACTORY = """
-function createParetoChart(prefix, baseData, quotaSnapshots, scoreSnapshots, yRanges, yTicksSnapshots, yMin, yMax, normalizationReference, yTicks, xConfig, lmScoreSnapshots, lmYRanges, lmYTicksSnapshots, lmYMin, lmYMax, lmYTicks, lmAvailable, lmMetaSnapshots, aaMetaSnapshots, aihotScoreSnapshots, aihotYRanges, aihotYTicksSnapshots, aihotYMin, aihotYMax, aihotYTicks, aihotAvailable, aihotMetaSnapshots){
+function createParetoChart(prefix, baseData, quotaSnapshots, scoreSnapshots, yRanges, yTicksSnapshots, yMin, yMax, yTicks, xConfig, lmScoreSnapshots, lmYRanges, lmYTicksSnapshots, lmYMin, lmYMax, lmYTicks, lmAvailable, lmMetaSnapshots, aaMetaSnapshots, aihotScoreSnapshots, aihotYRanges, aihotYTicksSnapshots, aihotYMin, aihotYMax, aihotYTicks, aihotAvailable, aihotMetaSnapshots){
   const svg=document.getElementById("chart-"+prefix), tip=document.getElementById("tooltip-"+prefix);
   const wrap=document.getElementById("chartWrap-"+prefix);
   const dsSelect=document.getElementById("dateSelect-"+prefix), dsRange=document.getElementById("dateRange-"+prefix);
   const prevBtn=document.getElementById("prevBtn-"+prefix), nextBtn=document.getElementById("nextBtn-"+prefix), chip=document.getElementById("dateChip-"+prefix);
-  const cardsEl=document.getElementById("cards-"+prefix), missingPanel=document.getElementById("missingPanel-"+prefix), missingRow=document.getElementById("missingRow-"+prefix), missingDateEl=document.getElementById("missingDate-"+prefix), footRef=document.getElementById("footRef-"+prefix);
+  const cardsEl=document.getElementById("cards-"+prefix), missingPanel=document.getElementById("missingPanel-"+prefix), missingRow=document.getElementById("missingRow-"+prefix), missingDateEl=document.getElementById("missingDate-"+prefix);
   const metricAA=document.getElementById("metricAA-"+prefix), metricLM=document.getElementById("metricLM-"+prefix), metricAIHOT=document.getElementById("metricAIHOT-"+prefix);
   const missingNote=document.getElementById("missingNote-"+prefix);
   let metric="aa";
@@ -429,9 +381,10 @@ function createParetoChart(prefix, baseData, quotaSnapshots, scoreSnapshots, yRa
   const icons=""" + ICONS_OBJ + """;
   const NS="http://www.w3.org/2000/svg", W=1080, H=560, M={l:75,r:35,t:42,b:72};
   function x(v){const t=(Math.log10(v)-Math.log10(activeXMin))/(Math.log10(activeXMax)-Math.log10(activeXMin));return M.l+t*(W-M.l-M.r);}
+  function fmtReq(v){return v>=1000?(v%1000===0?(v/1000)+"k":(v/1000).toFixed(1)+"k"):String(v);}
   function y(v){return H-M.b-(v-activeYMin)/(activeYMax-activeYMin)*(H-M.t-M.b);}
   function node(tag,attrs={},text=""){const el=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));if(text)el.textContent=text;return el;}
-  function buildDataset(scoreSnap){return Object.fromEntries(Object.keys(quotaSnapshots).map(d=>[d,quotaSnapshots[d].map((q,i)=>({...baseData[i],intelligence:scoreSnap[d][i],requests:q.requests,weekly:q.weekly,monthly:q.monthly,note:q.note||null,cost:q.requests?xConfig.refs[d]/q.requests:null,pareto:null,absent:!!q.absent}))]));}
+  function buildDataset(scoreSnap){return Object.fromEntries(Object.keys(quotaSnapshots).map(d=>[d,quotaSnapshots[d].map((q,i)=>({...baseData[i],intelligence:scoreSnap[d][i],requests:q.requests,weekly:q.weekly,monthly:q.monthly,note:q.note||null,pareto:null,absent:!!q.absent}))]));}
   const datasetsAA=buildDataset(scoreSnapshots), datasetsLM=buildDataset(lmScoreSnapshots||{}), datasetsAIHOT=buildDataset(aihotScoreSnapshots||{});
   Object.keys(datasetsLM).forEach(d=>{datasetsLM[d].forEach((pt,i)=>{const m=(lmMetaSnapshots&&lmMetaSnapshots[d]&&lmMetaSnapshots[d][i])||{};pt.stale=!!m.stale;pt.asof=m.asof||null;pt.staleSrc='lm';});});
   Object.keys(datasetsAA).forEach(d=>{datasetsAA[d].forEach((pt,i)=>{const m=(aaMetaSnapshots&&aaMetaSnapshots[d]&&aaMetaSnapshots[d][i])||{};pt.stale=!!m.stale;pt.asof=m.asof||null;pt.staleSrc='aa';});});
@@ -440,23 +393,23 @@ function createParetoChart(prefix, baseData, quotaSnapshots, scoreSnapshots, yRa
   const activeYRanges=()=>metric==="aa"?yRanges:metric==="lm"?(lmYRanges||yRanges):(aihotYRanges||yRanges);
   const activeYTicksSnap=()=>metric==="aa"?yTicksSnapshots:metric==="lm"?(lmYTicksSnapshots||yTicksSnapshots):(aihotYTicksSnapshots||yTicksSnapshots);
   const allDates=Object.keys(quotaSnapshots).sort(); let data=[],plotted=[],frontier=[],activeDate=allDates[allDates.length-1];
-  function setParetoFlags(){plotted=data.filter(d=>d.intelligence!==null&&d.cost!==null&&!excluded.has(d.model)&&!d.stale);plotted.forEach(d=>{d.pareto=!plotted.some(o=>o!==d&&o.intelligence>=d.intelligence&&o.cost<=d.cost&&(o.intelligence>d.intelligence||o.cost<d.cost))});frontier=plotted.filter(d=>d.pareto).sort((a,b)=>a.cost-b.cost);}
+  function setParetoFlags(){plotted=data.filter(d=>d.intelligence!==null&&d.requests!=null&&!excluded.has(d.model)&&!d.stale);plotted.forEach(d=>{d.pareto=!plotted.some(o=>o!==d&&o.intelligence>=d.intelligence&&o.requests>=d.requests&&(o.intelligence>d.intelligence||o.requests>d.requests))});frontier=plotted.filter(d=>d.pareto).sort((a,b)=>b.requests-a.requests);}
   function syncTimeline(date){const idx=allDates.indexOf(date);if(dsRange){dsRange.min=0;dsRange.max=Math.max(0,allDates.length-1);dsRange.value=idx}if(chip)chip.textContent=date+(date===allDates[allDates.length-1]?" · 今日":"");if(dsSelect)dsSelect.value=date;if(prevBtn)prevBtn.disabled=idx<=0;if(nextBtn)nextBtn.disabled=idx>=allDates.length-1;}
-  function showTip(d){const s=svg.getBoundingClientRect().width/W;tip.innerHTML=`<strong>${d.model}</strong><span style="display:block;color:#cbd5e1;font-size:.72rem">${activeDate} · ${metricLabel()}</span>${d.pareto?'<span style="color:#fdba74;font-weight:700">帕累托最优</span><br>':''}${d.stale?`<span style="color:#fbbf24;font-weight:700">${d.staleSrc==='aa'?'AA 免费档已停供该模型':d.staleSrc==='aihot'?'AIHOT 榜未收录（仅前 30 名）':'榜单缺项'}，最后已知分值截至 ${d.asof}，仅供参考、不参与最优</span><br>`:''}模态：${d.modality}${d.note?`<br>备注：${d.note}`:""}<br>${metricShort()}：${fmtV(d.intelligence)}${metric==='aihot'&&d.coverage!=null?`（评测覆盖 ${d.coverage}%${d.rank?` · 榜第 ${d.rank}`:''}）`:''}<br>相对成本：${d.cost.toFixed(3)}<br>配额：${d.requests.toLocaleString()} / 5 小时<br>每周：${d.weekly.toLocaleString()}<br>每月：${d.monthly.toLocaleString()}`;tip.style.left=`${Math.min(Math.max(x(d.cost)*s,125),wrap.clientWidth-125)}px`;tip.style.top=`${y(d.intelligence)*s}px`;tip.classList.toggle("tip-below",y(d.intelligence)*s<240);tip.classList.add("on");}
+  function showTip(d){const s=svg.getBoundingClientRect().width/W;tip.innerHTML=`<strong>${d.model}</strong><span style="display:block;color:#cbd5e1;font-size:.72rem">${activeDate} · ${metricLabel()}</span>${d.pareto?'<span style="color:#fdba74;font-weight:700">帕累托最优</span><br>':''}${d.stale?`<span style="color:#fbbf24;font-weight:700">${d.staleSrc==='aa'?'AA 免费档已停供该模型':d.staleSrc==='aihot'?'AIHOT 榜未收录（仅前 30 名）':'榜单缺项'}，最后已知分值截至 ${d.asof}，仅供参考、不参与最优</span><br>`:''}模态：${d.modality}${d.note?`<br>备注：${d.note}`:""}<br>${metricShort()}：${fmtV(d.intelligence)}${metric==='aihot'&&d.coverage!=null?`（评测覆盖 ${d.coverage}%${d.rank?` · 榜第 ${d.rank}`:''}）`:''}<br>配额：${d.requests.toLocaleString()} / 5 小时<br>每周：${d.weekly.toLocaleString()}<br>每月：${d.monthly.toLocaleString()}`;tip.style.left=`${Math.min(Math.max(x(d.requests)*s,125),wrap.clientWidth-125)}px`;tip.style.top=`${y(d.intelligence)*s}px`;tip.classList.toggle("tip-below",y(d.intelligence)*s<240);tip.classList.add("on");}
   const METRIC_BTNS=[[metricAA,"aa"],[metricLM,"lm"],[metricAIHOT,"aihot"]];
   const metricNote=()=>metric==="aa"
-    ?`AA Index 截至 <strong>${activeDate}</strong> 无匹配，智力指数为空（相对成本见横轴虚线头像）；指标补齐后方可判断是否最优。`
+    ?`AA Index 截至 <strong>${activeDate}</strong> 无匹配，智力指数为空（横轴虚线头像为其配额位置）；指标补齐后方可判断是否最优。`
     :metric==="lm"
-    ?`LMArena Agent 榜单截至 <strong>${activeDate}</strong> 无匹配，评分为空（相对成本见横轴虚线头像）；指标补齐后方可判断是否最优。`
-    :`AIHOT 综合榜只收录前 30 名，截至 <strong>${activeDate}</strong> 未收录的模型评分为空（相对成本见横轴虚线头像）；指标补齐后方可判断是否最优。`;
+    ?`LMArena Agent 榜单截至 <strong>${activeDate}</strong> 无匹配，评分为空（横轴虚线头像为其配额位置）；指标补齐后方可判断是否最优。`
+    :`AIHOT 综合榜只收录前 30 名，截至 <strong>${activeDate}</strong> 未收录的模型评分为空（横轴虚线头像为其配额位置）；指标补齐后方可判断是否最优。`;
   function setMetric(m){if(m==="lm"&&!lmAvailable)return;if(m==="aihot"&&!aihotAvailable)return;metric=m;METRIC_BTNS.forEach(([b,key])=>{if(!b)return;const on=key===m;b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on))});if(missingNote)missingNote.innerHTML=metricNote();setDataset(activeDate);}
   if(metricAA)metricAA.addEventListener("click",()=>setMetric("aa"));if(metricLM){if(!lmAvailable){metricLM.disabled=true;metricLM.title="暂无 LMArena 快照";}metricLM.addEventListener("click",()=>setMetric("lm"));}if(metricAIHOT){if(!aihotAvailable){metricAIHOT.disabled=true;metricAIHOT.title="暂无 AIHOT 榜单快照";}metricAIHOT.addEventListener("click",()=>setMetric("aihot"));}
-  function showAxisTip(d,cx,cy){const s=svg.getBoundingClientRect().width/W;const num=v=>v==null?"—":v.toLocaleString();tip.innerHTML=`<strong>${d.model}</strong><span style="display:block;color:#cbd5e1;font-size:.72rem">${activeDate} · ${metricLabel()}</span><span style="color:#fbbf24;font-weight:700">无当前指标分（横轴仅示意相对成本）</span><br>模态：${d.modality}${d.note?`<br>备注：${d.note}`:""}<br>相对成本：${d.cost==null?"—":d.cost.toFixed(3)}<br>配额：${d.requests==null?"免费 · 不限":d.requests.toLocaleString()+" / 5 小时"}<br>每周：${num(d.weekly)}<br>每月：${num(d.monthly)}`;tip.style.left=`${Math.min(Math.max(cx*s,125),wrap.clientWidth-125)}px`;tip.style.top=`${cy*s}px`;tip.classList.toggle("tip-below",cy*s<240);tip.classList.add("on");}
+  function showAxisTip(d,cx,cy){const s=svg.getBoundingClientRect().width/W;const num=v=>v==null?"—":v.toLocaleString();tip.innerHTML=`<strong>${d.model}</strong><span style="display:block;color:#cbd5e1;font-size:.72rem">${activeDate} · ${metricLabel()}</span><span style="color:#fbbf24;font-weight:700">无当前指标分（横轴为其配额位置）</span><br>模态：${d.modality}${d.note?`<br>备注：${d.note}`:""}<br>配额：${d.requests==null?"免费 · 不限":d.requests.toLocaleString()+" / 5 小时"}<br>每周：${num(d.weekly)}<br>每月：${num(d.monthly)}`;tip.style.left=`${Math.min(Math.max(cx*s,125),wrap.clientWidth-125)}px`;tip.style.top=`${cy*s}px`;tip.classList.toggle("tip-below",cy*s<240);tip.classList.add("on");}
   function hideTip(){tip.classList.remove("on");}
-  function render(){svg.replaceChildren();svg.append(node("title",{}, metricLabel()+"与相对配额成本"), node("desc",{}, `${plotted.length} 模型，${frontier.length} 帕累托最优`));const defs=node("defs"),mk=node("marker",{id:"arrow-"+prefix,viewBox:"0 0 10 10",refX:8,refY:5,markerWidth:6,markerHeight:6,orient:"auto-start-reverse"});mk.append(node("path",{d:"M 0 0 L 10 5 L 0 10 z",fill:"#0f766e"}));defs.append(mk);svg.append(defs);activeYTicks.forEach(v=>svg.append(node("line",{x1:M.l,y1:y(v),x2:W-M.r,y2:y(v),class:"grid"}),node("text",{x:M.l-12,y:y(v)+4,"text-anchor":"end",class:"tick"},String(v))));const ticks=activeXTicks["log"];ticks.forEach(v=>svg.append(node("line",{x1:x(v),y1:M.t,x2:x(v),y2:H-M.b,class:"grid"}),node("text",{x:x(v),y:H-M.b+24,"text-anchor":"middle",class:"tick"},String(v))));svg.append(node("line",{x1:M.l,y1:H-M.b,x2:W-M.r,y2:H-M.b,class:"axis"}),node("line",{x1:M.l,y1:M.t,x2:M.l,y2:H-M.b,class:"axis"}),node("text",{x:(M.l+W-M.r)/2,y:H-22,"text-anchor":"middle",class:"axis-label"},"相对配额成本（越低越好 · 对数刻度）"),node("text",{x:20,y:(M.t+H-M.b)/2,transform:`rotate(-90 20 ${(M.t+H-M.b)/2})`,"text-anchor":"middle",class:"axis-label"},metricLabel()),node("line",{x1:178,y1:104,x2:111,y2:60,class:"ideal-line"}),node("text",{x:185,y:108,class:"ideal"},"理想方向：左上 ↖"),node("polyline",{points:frontier.map(d=>`${x(d.cost)},${y(d.intelligence)}`).join(" "),class:"optimal-line"}));plotted.filter(d=>!d.pareto).concat(frontier).forEach(d=>{const meta=modalityMeta[d.modality],g=node("g",{class:`point${d.pareto?" optimal":""}`,transform:`translate(${x(d.cost)} ${y(d.intelligence)})`,tabindex:"0"});g.append(node("circle",{r:18,class:"avatar-bg"}),node("image",{href:icons[d.brand],x:-12,y:-12,width:24,height:24,preserveAspectRatio:"xMidYMid meet"}),node("circle",{cx:13,cy:13,r:8,class:`point-badge ${meta.cls}`}),node("text",{x:13,y:13,class:"point-badge-text"},meta.mark));g.addEventListener("pointerenter",()=>showTip(d));g.addEventListener("pointerleave",hideTip);svg.append(g);});data.filter(d=>d.stale&&d.intelligence!==null&&d.cost!==null&&!excluded.has(d.model)).forEach(d=>{const meta=modalityMeta[d.modality],g=node("g",{class:"point stale",transform:`translate(${x(d.cost)} ${y(d.intelligence)})`,tabindex:"0"});g.append(node("circle",{r:18,class:"avatar-bg"}),node("image",{href:icons[d.brand],x:-12,y:-12,width:24,height:24,opacity:.8,preserveAspectRatio:"xMidYMid meet"}),node("circle",{cx:13,cy:13,r:8,class:`point-badge ${meta.cls}`}),node("text",{x:13,y:13,class:"point-badge-text"},meta.mark));g.addEventListener("pointerenter",()=>showTip(d));g.addEventListener("pointerleave",hideTip);svg.append(g);});data.filter(d=>excluded.has(d.model)&&d.intelligence!==null&&d.cost!==null).forEach(d=>{svg.append(node("circle",{cx:x(d.cost),cy:y(d.intelligence),r:5,fill:"none",stroke:"#cbd5e1","stroke-width":1.5,"stroke-dasharray":"3 2"}));});const axisRefs=data.filter(d=>d.intelligence===null&&!d.absent&&!excluded.has(d.model)).map(d=>({d,px:d.cost===null?M.l:x(d.cost)})).sort((a,b)=>a.px-b.px);let stackLv=0,prevAxisPx=-1e9;axisRefs.forEach(({d,px})=>{if(px-prevAxisPx<36){stackLv++;}else{stackLv=0;}prevAxisPx=px;const py=(H-M.b)-stackLv*30,g=node("g",{class:"axis-ref",transform:`translate(${px} ${py})`,tabindex:"0"});g.append(node("circle",{r:13,class:"ref-avatar-bg"}),node("image",{href:icons[d.brand],x:-8.5,y:-8.5,width:17,height:17,opacity:.75,preserveAspectRatio:"xMidYMid meet"}));const showAxis=()=>showAxisTip(d,px,py);g.addEventListener("pointerenter",showAxis);g.addEventListener("pointerleave",hideTip);g.addEventListener("focus",showAxis);g.addEventListener("blur",hideTip);svg.append(g);});}
+  function render(){svg.replaceChildren();svg.append(node("title",{}, metricLabel()+"与每 5 小时请求数"), node("desc",{}, `${plotted.length} 模型，${frontier.length} 帕累托最优`));const defs=node("defs"),mk=node("marker",{id:"arrow-"+prefix,viewBox:"0 0 10 10",refX:8,refY:5,markerWidth:6,markerHeight:6,orient:"auto-start-reverse"});mk.append(node("path",{d:"M 0 0 L 10 5 L 0 10 z",fill:"#0f766e"}));defs.append(mk);svg.append(defs);activeYTicks.forEach(v=>svg.append(node("line",{x1:M.l,y1:y(v),x2:W-M.r,y2:y(v),class:"grid"}),node("text",{x:M.l-12,y:y(v)+4,"text-anchor":"end",class:"tick"},String(v))));const ticks=activeXTicks;ticks.forEach(v=>svg.append(node("line",{x1:x(v),y1:M.t,x2:x(v),y2:H-M.b,class:"grid"}),node("text",{x:x(v),y:H-M.b+24,"text-anchor":"middle",class:"tick"},fmtReq(v))));svg.append(node("line",{x1:M.l,y1:H-M.b,x2:W-M.r,y2:H-M.b,class:"axis"}),node("line",{x1:M.l,y1:M.t,x2:M.l,y2:H-M.b,class:"axis"}),node("text",{x:(M.l+W-M.r)/2,y:H-22,"text-anchor":"middle",class:"axis-label"},"每 5 小时请求数（越多越好 · 对数刻度）"),node("text",{x:20,y:(M.t+H-M.b)/2,transform:`rotate(-90 20 ${(M.t+H-M.b)/2})`,"text-anchor":"middle",class:"axis-label"},metricLabel()),node("polyline",{points:frontier.map(d=>`${x(d.requests)},${y(d.intelligence)}`).join(" "),class:"optimal-line"}));plotted.filter(d=>!d.pareto).concat(frontier).forEach(d=>{const meta=modalityMeta[d.modality],g=node("g",{class:`point${d.pareto?" optimal":""}`,transform:`translate(${x(d.requests)} ${y(d.intelligence)})`,tabindex:"0"});g.append(node("circle",{r:18,class:"avatar-bg"}),node("image",{href:icons[d.brand],x:-12,y:-12,width:24,height:24,preserveAspectRatio:"xMidYMid meet"}),node("circle",{cx:13,cy:13,r:8,class:`point-badge ${meta.cls}`}),node("text",{x:13,y:13,class:"point-badge-text"},meta.mark));g.addEventListener("pointerenter",()=>showTip(d));g.addEventListener("pointerleave",hideTip);svg.append(g);});data.filter(d=>d.stale&&d.intelligence!==null&&d.requests!=null&&!excluded.has(d.model)).forEach(d=>{const meta=modalityMeta[d.modality],g=node("g",{class:"point stale",transform:`translate(${x(d.requests)} ${y(d.intelligence)})`,tabindex:"0"});g.append(node("circle",{r:18,class:"avatar-bg"}),node("image",{href:icons[d.brand],x:-12,y:-12,width:24,height:24,opacity:.8,preserveAspectRatio:"xMidYMid meet"}),node("circle",{cx:13,cy:13,r:8,class:`point-badge ${meta.cls}`}),node("text",{x:13,y:13,class:"point-badge-text"},meta.mark));g.addEventListener("pointerenter",()=>showTip(d));g.addEventListener("pointerleave",hideTip);svg.append(g);});data.filter(d=>excluded.has(d.model)&&d.intelligence!==null&&d.requests!=null).forEach(d=>{svg.append(node("circle",{cx:x(d.requests),cy:y(d.intelligence),r:5,fill:"none",stroke:"#cbd5e1","stroke-width":1.5,"stroke-dasharray":"3 2"}));});const axisRefs=data.filter(d=>d.intelligence===null&&!d.absent&&!excluded.has(d.model)).map(d=>({d,px:d.requests==null?M.l:x(d.requests)})).sort((a,b)=>a.px-b.px);let stackLv=0,prevAxisPx=-1e9;axisRefs.forEach(({d,px})=>{if(px-prevAxisPx<36){stackLv++;}else{stackLv=0;}prevAxisPx=px;const py=(H-M.b)-stackLv*30,g=node("g",{class:"axis-ref",transform:`translate(${px} ${py})`,tabindex:"0"});g.append(node("circle",{r:13,class:"ref-avatar-bg"}),node("image",{href:icons[d.brand],x:-8.5,y:-8.5,width:17,height:17,opacity:.75,preserveAspectRatio:"xMidYMid meet"}));const showAxis=()=>showAxisTip(d,px,py);g.addEventListener("pointerenter",showAxis);g.addEventListener("pointerleave",hideTip);g.addEventListener("focus",showAxis);g.addEventListener("blur",hideTip);svg.append(g);});}
   function avatarMarkup(d,cls="card-avatar"){const m=modalityMeta[d.modality];return `<span class="avatar-wrap"><img class="${cls}" src="${icons[d.brand]}" alt=""><i class="modality-badge ${m.cls}">${m.mark}</i></span>`;}
-  function renderSummary(){if(!cardsEl)return;updateFilterSummary();cardsEl.innerHTML=frontier.map((d,i)=>`<div class="card"><div>${avatarMarkup(d)}</div><div><strong>${i+1}. ${d.model}</strong><span>${d.modality} · 成本 ${d.cost.toFixed(3)} · ${metricShort()} ${fmtV(d.intelligence)}</span></div></div>`).join("");const miss=data.filter(d=>d.intelligence===null&&!d.absent&&!excluded.has(d.model));if(miss.length){missingPanel.style.display="";missingRow.innerHTML=miss.map(d=>`<div class="missing-item">${avatarMarkup(d,"missing-avatar")}<span><span class="model">${d.model}</span><br>${d.modality} · ${d.requests?d.requests.toLocaleString()+" / 5 小时":"免费 · 不限"}</span></div>`).join("");if(missingDateEl)missingDateEl.textContent=activeDate;}else missingPanel.style.display="none"; if(footRef){if(xConfig.basis==="adaptive"){const top=data.filter(d=>d.requests).sort((a,b)=>b.requests-a.requests)[0];footRef.textContent=top?`${top.model} ${top.requests.toLocaleString()} / 5 小时`:"—";}else{footRef.textContent=`${normalizationReference.model} ${normalizationReference.requests_per_5h.toLocaleString()} / 5 小时`;}}}
-  function setDataset(date){activeDate=date;if(missingNote)missingNote.innerHTML=metricNote();const yr=activeYRanges()[date]||[yMin,yMax];activeYMin=yr[0];activeYMax=yr[1];activeYTicks=activeYTicksSnap()[date]||yTicks;activeXMin=xConfig.domains[date][0];activeXMax=xConfig.domains[date][1];activeXTicks=xConfig.ticks[date];data=(activeDatasets()[date]||[]).map(d=>({...d}));setParetoFlags();syncTimeline(date);renderSummary();hideTip();render();}
+  function renderSummary(){if(!cardsEl)return;updateFilterSummary();cardsEl.innerHTML=frontier.map((d,i)=>`<div class="card"><div>${avatarMarkup(d)}</div><div><strong>${i+1}. ${d.model}</strong><span>${d.modality} · ${d.requests.toLocaleString()} 次 / 5 小时 · ${metricShort()} ${fmtV(d.intelligence)}</span></div></div>`).join("");const miss=data.filter(d=>d.intelligence===null&&!d.absent&&!excluded.has(d.model));if(miss.length){missingPanel.style.display="";missingRow.innerHTML=miss.map(d=>`<div class="missing-item">${avatarMarkup(d,"missing-avatar")}<span><span class="model">${d.model}</span><br>${d.modality} · ${d.requests?d.requests.toLocaleString()+" / 5 小时":"免费 · 不限"}</span></div>`).join("");if(missingDateEl)missingDateEl.textContent=activeDate;}else missingPanel.style.display="none";}
+  function setDataset(date){activeDate=date;if(missingNote)missingNote.innerHTML=metricNote();const yr=activeYRanges()[date]||[yMin,yMax];activeYMin=yr[0];activeYMax=yr[1];activeYTicks=activeYTicksSnap()[date]||yTicks;activeXMin=xConfig.lo;activeXMax=xConfig.hi;activeXTicks=xConfig.ticks;data=(activeDatasets()[date]||[]).map(d=>({...d}));setParetoFlags();syncTimeline(date);renderSummary();hideTip();render();}
   if(dsSelect)dsSelect.addEventListener("change",e=>setDataset(e.target.value));
   if(dsRange)dsRange.addEventListener("input",e=>setDataset(allDates[Number(e.target.value)]));
   if(prevBtn)prevBtn.addEventListener("click",()=>{const i=allDates.indexOf(activeDate);if(i>0)setDataset(allDates[i-1])});
@@ -514,7 +467,7 @@ function createParetoChart(prefix, baseData, quotaSnapshots, scoreSnapshots, yRa
         "</body>",
         f"""<script>
 {PARETO_FACTORY}
-createParetoChart("oc", {json.dumps(oc_payload['base_data'], ensure_ascii=False)}, {json.dumps(oc_payload['quota_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['score_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['y_ranges'], ensure_ascii=False)}, {json.dumps(oc_payload['y_ticks_snapshots'], ensure_ascii=False)}, {oc_payload['y_min']}, {oc_payload['y_max']}, {json.dumps(oc_payload['norm_ref'], ensure_ascii=False)}, {json.dumps(oc_payload['y_ticks'])}, {json.dumps(oc_payload['x_config'], ensure_ascii=False)}, {json.dumps(oc_payload['lm_score_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['lm_y_ranges'], ensure_ascii=False)}, {json.dumps(oc_payload['lm_y_ticks_snapshots'], ensure_ascii=False)}, {oc_payload['lm_y_min']}, {oc_payload['lm_y_max']}, {json.dumps(oc_payload['lm_y_ticks'])}, {str(oc_payload['lm_available']).lower()}, {json.dumps(oc_payload['lm_meta_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['aa_meta_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['aihot_score_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['aihot_y_ranges'], ensure_ascii=False)}, {json.dumps(oc_payload['aihot_y_ticks_snapshots'], ensure_ascii=False)}, {oc_payload['aihot_y_min']}, {oc_payload['aihot_y_max']}, {json.dumps(oc_payload['aihot_y_ticks'])}, {str(oc_payload['aihot_available']).lower()}, {json.dumps(oc_payload['aihot_meta_snapshots'], ensure_ascii=False)});
+createParetoChart("oc", {json.dumps(oc_payload['base_data'], ensure_ascii=False)}, {json.dumps(oc_payload['quota_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['score_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['y_ranges'], ensure_ascii=False)}, {json.dumps(oc_payload['y_ticks_snapshots'], ensure_ascii=False)}, {oc_payload['y_min']}, {oc_payload['y_max']}, {json.dumps(oc_payload['y_ticks'])}, {json.dumps(oc_payload['x_config'], ensure_ascii=False)}, {json.dumps(oc_payload['lm_score_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['lm_y_ranges'], ensure_ascii=False)}, {json.dumps(oc_payload['lm_y_ticks_snapshots'], ensure_ascii=False)}, {oc_payload['lm_y_min']}, {oc_payload['lm_y_max']}, {json.dumps(oc_payload['lm_y_ticks'])}, {str(oc_payload['lm_available']).lower()}, {json.dumps(oc_payload['lm_meta_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['aa_meta_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['aihot_score_snapshots'], ensure_ascii=False)}, {json.dumps(oc_payload['aihot_y_ranges'], ensure_ascii=False)}, {json.dumps(oc_payload['aihot_y_ticks_snapshots'], ensure_ascii=False)}, {oc_payload['aihot_y_min']}, {oc_payload['aihot_y_max']}, {json.dumps(oc_payload['aihot_y_ticks'])}, {str(oc_payload['aihot_available']).lower()}, {json.dumps(oc_payload['aihot_meta_snapshots'], ensure_ascii=False)});
 </script>
 </body>""",
         1,
@@ -533,9 +486,8 @@ def main() -> None:
     parser.add_argument("--aihot", type=Path, default=AIHOT_PATH, help="AIHOT leaderboard scores JSON")
     parser.add_argument("--output", type=Path, default=OUTPUT, help="output HTML path")
     parser.add_argument("--all", action="store_true", help="alias for default behavior (generate index.html)")
-    parser.add_argument("--domain", choices=["legacy", "pinned", "adaptive"], default="legacy", help="横轴方案：legacy=历史行为；pinned=固定锚+全局定义域；adaptive=逐日独立归一")
     args = parser.parse_args()
-    generate(args.template, args.quota, args.aa, args.output, args.domain, args.lmarena, args.aihot)
+    generate(args.template, args.quota, args.aa, args.output, args.lmarena, args.aihot)
 
 
 if __name__ == "__main__":

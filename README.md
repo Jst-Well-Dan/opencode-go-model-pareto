@@ -75,8 +75,7 @@ python scripts/generate_card.py --metric aihot   # 只出指定口径的 OC 卡�
 python scripts/generate_card.py --type all       # 额外再出 goat / comparison（日常分享不需要）
 python scripts/generate_card.py --keep-html      # 保留中间生成的 HTML 供调试
 python scripts/generate_card.py --no-image       # 仅生成 HTML，不截图 PNG
-python scripts/generate.py --domain pinned --output compare-pinned.html      # 固定基准对照版
-python scripts/generate.py --domain adaptive --output compare-adaptive.html  # 每日自适应对照版
+python scripts/generate.py                       # 重新渲染 index.html（横轴 = 每 5 小时请求数）
 ```
 
 ### 2. 套餐对比页（已归档冻结，2026-11-17）
@@ -113,27 +112,26 @@ python archive/generate_plan_pareto.py     # 只用现有 archive/plans.json 重
 
 ## 核心设计与算法机制
 
-### 1. 配额基准与相对成本
-- **相对配额成本**：$\text{相对成本} = \frac{\text{基准配额}}{\text{模型自身配额}}$。
-- **基准设定**：基准动态取**最新快照中的最大配额值**（当前为 `Muse Spark 1.2 Contributor` 的 45,300 次/5h）。因此最慷慨的模型相对成本恒为 `1.0`。
-- **动态横轴 $x_{\max}$**：横轴最大值动态计算为 $\frac{\text{基准配额}}{\text{最小配额}}$（当前为 411.8），确保所有低配额模型完全落入图表可视区域内，避免固定刻度导致越界。
-- **动态纵轴 $y_{\min}/y_{\max}$**：纵轴按当前日期快照中的 `intelligence` 分布动态计算：`y_min = max(0, floor(min-2))`、`y_max = ceil(max+2)`，跨度 `<12` 时各向外扩 `4`，刻度以日期快照注入模板，适配评分标准切换。
+### 1. 横轴：每 5 小时请求数
+- **单位**：横轴直接是官网公布的 `Est. requests / 5 hr`（真实值，对数刻度，越多越好）；两轴同向，**右上更强、更划算**，不再有"归一化基准"这层中间量。
+- **定义域**：取全部日期、全部快照的并集再各留余量（`min/1.3` ～ `max*1.35`），所以拨时间轴时点的横向位移只反映真实配额涨跌。
+- **刻度**：1-2-5 阶梯（100 / 200 / 500 / 1k / 2k / 5k / 10k / 20k / 50k），以 `k` 简写。
+- **动态纵轴**：按当前日期的分值分布计算：`y_min = max(0, floor(min-2))`、`y_max = ceil(max+2)`，跨度 `<12` 时各向外扩 `4`，刻度随日期快照注入，适配评分口径切换。
+- **旧口径已退休**（2026-12-02）：`相对成本 = 基准配额 / 模型配额` 与 `--domain legacy/pinned/adaptive` 三套归一化方案一并删除 —— 它们等价于"绝对配额取倒数再换单位"，只让读者多一步换算。
 
 ### 2. 容错机制与异常值处理
-- **空配额/免费档**：线上配额为 `-` 的模型（如免费档 `Ox Alpha Free`）标记为 `cost: null`，不参与帕累托计算，在横轴最左端以虚线头像锚定展示（`免费 · 不限`）。
-- **缺分模型**：有配额但暂无 AA 评测分的模型以虚线头像标在其相对成本位置，并在缺失信息面板中以等宽卡片展示。
+- **空配额/免费档**：线上配额为 `-` 的模型（如 `Beam Free` / `Iceman Contributor Free`）`requests_per_5h` 为 `null`，不参与帕累托计算，在横轴最左端以虚线头像锚定展示（`免费 · 不限`）。
+- **缺分模型**：有配额但暂无 AA 评测分的模型以虚线头像标在其配额位置上，并在缺失信息面板中以等宽卡片展示（卡片写 `45,300 次 / 5 小时`）。
 - **AA 免费档停供分值**：AA 官方免费 Key 自 2026-10-28 之后只覆盖各家当前主力代（约 90/720 个模型带 `intelligence index`），上一代模型不再返回分值。`update_documents()` 不再因“已知模型缺分”整体抛错，而是保留最后已知分值并写入 `stale: true` + `asof`（最后确认日期），前端以灰虚线圈展示、悬浮提示标明「AA 免费档已停供该模型，最后已知分值截至 …」，且**不参与帕累托计算**（新旧口径不可混算）。只有当接口返回的分值数量低于 `AA_MIN_SCORED_MODELS`（默认 20）时才视为接口异常、中止本次更新。
 - **AIHOT 榜只收前 30 名**：`update_aihot_doc()` 对未上榜模型沿用最后已知分（`stale: true` + `asof`，≤60 天），超出或从未上榜则记 `null`（横轴虚线头像 + 缺失面板）；模型名与榜单 slug 的差异在 `data/registry/aihot-alias.json` 里配，缺省走归一化匹配（忽略大小写/连字符，自动去掉 `0902`、`1017` 这类检查点后缀）。解析行数低于 10 行视为页面改版，直接中止本次 AIHOT 更新而不写坏数据。
 - **历史快照缺失对齐**：以最新快照为基准，结合历史快照并集（`generate_html.py` 自动追加历史独有模型）决定模型全集；当切换到新模型尚未上线的历史日期时，缺失模型自动以 `null`/`absent` 对齐过滤，不会在历史图表中误渲染。已下线模型（如 `Ox Alpha Free` / `Grok 4.5`）仅从最新快照移除，历史快照仍保留，AA 侧保留最后已知分数不报错。
 - **去重快照**：`fetch_data.py:update_documents()` 在 `quota` 与 `AA` 均与最新快照完全一致（含 `AA_SLUG_ALIAS` 回填）时跳过新建当日快照，避免 `2026-08-23/24` 这类重复提交；新增模型或分数变动则仍正常落盘。
 - **促销行解析**：配额表出现 `<del>旧值</del> 新值`（如 `4x` 活动改价）时丢弃删除线旧值、取现行值；模型格的 `<small>` 活动说明（如 `4x · 9 月 20 日结束`）记入行 `note` 字段（模型名保持归一不断历史），悬浮提示中以「备注」展示。
-- **横轴方案对照**：`generate.py --domain` 支持 `legacy`（默认，最新日最大配额为 ref、左端固定 1）、`pinned`（`normalization_reference` 为永久锚＋全日期统一定义域，新极端不搬动老点）、`adaptive`（逐日独立 ref 与定义域，主聚类永远铺满但拨时间轴时坐标会跳）。
 - **新模型模态**：`MODEL_META` 缺失时不再兜底为 `unknown/纯文字`，而是默认抓取官网 `https://artificialanalysis.ai/models/<slug>` 的 `Input modality`（`Supports: text and image` → 多模态）自动判定，`brand` 按前缀推断；失败才抛错提示手填。
 
 ### 3. 时间轴与交互
 - 顶部支持滑块拖动（`◀ 拖动 ▶`）与下拉菜单双控，支持历史配额与 AA 分数快照回溯。
 - 智力指标三档切换：`AA智力`（AA Intelligence Index）/ `LMArena`（Agent 榜真人盲选分）/ `AIHOT`（AIHOT 综合评分，附评测覆盖率与榜内名次）；每档独立纵轴、独立缺失判定，帕累托前沿按当前口径重算。
-- 支持线性刻度与对数刻度（Log Scale）一键平滑切换。
 
 ### 4. 社交分享卡片
 - `scripts/generate_card.py` 基于 Playwright 渲染 1080px 竖版卡片并对 `#capture` 元素精准裁切，**无需手工截图**。

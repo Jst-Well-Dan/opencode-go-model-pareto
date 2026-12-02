@@ -454,7 +454,7 @@ def build_oc_card(date, quota, metric, mdoc, icons):
     quota_vals = [r["requests_per_5h"] for r in quota["snapshots"][max(quota["snapshots"])]["models"] if r["requests_per_5h"]]
     # 两端各留一点余量，避免 98 次这种贴近整十倍的极值把定义域撑出一整段空白
     x_lo = min(quota_vals) / 1.3
-    x_hi = max(quota_vals) * 1.15
+    x_hi = max(quota_vals) * 1.35
     xcfg = {"key": "requests", "lo": x_lo, "hi": x_hi,
             "ticks": _log_ticks(x_lo, x_hi), "fmt": fmt_requests,
             "label": "每 5 小时请求数（越多越好 · 对数刻度）"}
