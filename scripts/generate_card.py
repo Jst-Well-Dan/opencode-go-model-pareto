@@ -471,8 +471,18 @@ def build_oc_card(date, quota, metric, mdoc, icons):
     no_score_badge = f" · {len(missing)} 个无分" if missing else ""
     # winners
     brand_meta = {"muse": "Meta", "zhipu": "智谱", "kimi": "月之暗面", "qwen": "阿里", "deepseek": "深度求索", "grok": "xAI", "openai": "OpenAI", "xiaomimimo": "小米", "minimax": "MiniMax", "hunyuan": "腾讯"}
+    podium = frontier[:3]
+    bench = frontier[3:]
+    bench_html = ""
+    if bench:
+        items = "".join(
+            f'<span class="bench-item"><img src="{icons.get(p["brand"], icons.get("unknown",""))}" alt="">'
+            f'<b>{p["model"]}</b><i>{p["requests"]:,} 次</i><em>{fmt_value(p["intel"])}</em></span>'
+            for p in bench
+        )
+        bench_html = f'<div class="bench"><span class="bench-label">前沿其余 {len(bench)} 个</span>{items}</div>'
     winners_html = ""
-    for i, p in enumerate(frontier[:3]):
+    for i, p in enumerate(podium):
         bname = brand_meta.get(p["brand"], p["brand"])
         mod_cls = "m" if p["modality"] == "多模态" else ("t" if p["modality"] == "纯文字" else "u")
         mod_glyph = {"多模态": "M", "纯文字": "T"}.get(p["modality"], "?")
@@ -515,6 +525,12 @@ h1 .dim{{color:#334155;font-weight:800}}
 .legend-m{{width:16px;height:16px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}}
 .legend-t{{width:16px;height:16px;border-radius:50%;background:var(--teal);color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}}
 .legend-u{{width:16px;height:16px;border-radius:50%;background:#94a3b8;color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}}
+.bench{{margin:16px 40px 0;padding-top:14px;border-top:1px solid #eef2f7;display:flex;flex-wrap:wrap;align-items:center;gap:9px 22px}}
+.bench-label{{font-size:12px;font-weight:800;color:#94a3b8;letter-spacing:.02em}}
+.bench-item{{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:#334155;font-weight:650}}
+.bench-item img{{width:18px;height:18px;object-fit:contain;flex:none}}
+.bench-item i{{font-style:normal;font-weight:600;color:#94a3b8;font-variant-numeric:tabular-nums}}
+.bench-item em{{font-style:normal;font-weight:800;color:var(--accent);font-variant-numeric:tabular-nums}}
 .winners{{padding:18px 32px 0;display:grid;grid-template-columns:repeat({max(1, min(fcount, 3))},1fr);gap:14px}}
 .winner{{position:relative;background:#fff;border:1px solid #e8eef5;border-radius:16px;padding:16px 16px 15px}}
 .winner.optimal{{border-color:#f3d7bd;box-shadow:0 1px 2px rgba(15,23,42,.04)}}
@@ -538,7 +554,7 @@ h1 .dim{{color:#334155;font-weight:800}}
 <span style="display:inline-flex;gap:6px;align-items:center"><i class="legend-m">M</i> 多模态 <i class="legend-t">T</i> 纯文字 <i class="legend-u">?</i> 未知</span>
 <span class="legend-hint">右上更强 · 更划算</span>
 </div>
-{svg_str}</div><div class="winners">{winners_html}</div>
+{svg_str}</div><div class="winners">{winners_html}</div>{bench_html}
 <div class="foot"><div><a href="https://opencode.ai/console/go">OpenCode Go 快照</a> · <a href="{src_url}">{src_name}</a> · 配额为官网估算的每 5 小时可发请求数</div>
 <div><a href="https://github.com/Jst-Well-Dan/opencode-go-model-pareto">GitHub: Jst-Well-Dan/opencode-go-model-pareto</a></div>
 </div></div></div></body></html>''', frontier
