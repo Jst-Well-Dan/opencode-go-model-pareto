@@ -2,7 +2,7 @@
   "metric": "AA Intelligence Index",
   "source": "https://aihot.virxact.com/leaderboard/methodology",
   "source_url": "https://artificialanalysis.ai/api/v2/language/models/free",
-  "last_fetched_at": "2026-12-02T08:29:15.118080+00:00",
+  "last_fetched_at": "2026-12-02T14:02:31.482746+00:00",
   "snapshots": {
     "2026-08-17": {
       "label": "",
