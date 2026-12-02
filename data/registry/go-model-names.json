@@ -1,0 +1,8 @@
+{
+  "_comment": "console slug -> 展示名。快照历史曲线、AA/LMArena/AIHOT 别名、model-meta 与图标注册表都按展示名对齐；官网改名或加检查点后缀时在这里钉住旧名，避免同一条曲线断成两条。新增/删除条目后跑一次 python scripts/fetch_data.py 即可。",
+  "step-5": "Step 5 Preview",
+  "deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
+  "hy4-flash": "Hy4 flash Free",
+  "longcat-2.5": "LongCat 2.5 Free",
+  "beam-contributor": "Beam Free"
+}

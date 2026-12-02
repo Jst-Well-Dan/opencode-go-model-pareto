@@ -58,7 +58,9 @@ python scripts/generate_rank_change.py
 ```
 
 数据来源：
-- **OpenCode Go 配额**：https://opencode.ai/v2/docs/console/go/
+- **OpenCode Go 配额**：https://opencode.ai/console/go （SSR 表格的 `Est. requests / 5 hr`，只取 Go 单档）。官网自 2026-11 起不再公布周/月请求数，按其规则（5 小时 = 月度 20%、每周 = 月度 50%）由 5 小时值推算：周 = 5h×2.5、月 = 5h×5
+- **模型元数据**：https://opencode.ai/inference/go/v1/models（公开 JSON：slug、token 单价、上下文、输入模态、`go.monthly_usage`）
+- **展示名对齐**：`data/registry/go-model-names.json`（console slug → 展示名）。官网改名/加检查点后缀时在这里钉住旧名，历史曲线、AA/LMArena/AIHOT 别名与图标注册表才不会断成两条
 - **AA 智力评分**：https://artificialanalysis.ai/api/v2/data/llms/models（官方免费 Key，需 `ARTIFICIAL_ANALYSIS_API_KEY`）
 - **LMArena Agent 分**：https://datasets-server.huggingface.co/rows?dataset=lmarena-ai/leaderboard-dataset&config=agent
 - **AIHOT 评分（综合榜）**：https://aihot.news/leaderboard（第三方评测加权：编程 38%、科研 19%、专业办公 19%、知识问答 14%、真人盲选 10%。官方暂无榜单 API，本项目解析服务端渲染表格，只展示前 30 名内的分数；个人非商业引用，页脚保留回链）

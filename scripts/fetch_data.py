@@ -5,7 +5,12 @@
   旧 /api/v2/data/llms/models 已于 2026-11-04 23:59:59 GMT 下线（410 Gone），新接口分页，逐页翻完
   解析失败（接口本身异常）直接抛错，交由 GitHub Actions 记录（作业变红 + 发失败通知，见 daily.yml）；
   AA 免费档覆盖缩水导致的缺分不算失败：保留最后已知分值 + stale/asof 标记，前端展示为灰虚线圈且不参与帕累托
-- 配额：仍抓 https://opencode.ai/v2/docs/console/go/
+- 配额：2026-11-17 起官网文档页删掉了「每 5 小时/每周/每月请求数」表，改由
+  https://opencode.ai/console/go 的 SSR 表格提供「Est. requests / 5 hr + Monthly limit」；
+  只取 Go 单档（Go Plus 另存但不用）。周/月请求数官网不再公布，按其规则（5h = 月度 20%、
+  周 = 月度 50%）由 5h 推算：周 = round(5h×2.5)，月 = 5h×5
+- 模型元数据：合并 https://opencode.ai/inference/go/v1/models（公开 JSON：slug、token 单价、
+  上下文、输入模态、go.monthly_usage），模态优先用它，免去 AA 页面 scrape
 - 模态：scrape 结果缓存到 data/aa-modality-cache.json，新模型才抓取
 
 Usage:
@@ -51,7 +56,28 @@ AIHOT_STALE_MAX_DAYS = 60  # 掉榜模型最后已知分最多顺延天数
 AIHOT_MIN_ROWS = 10  # 低于此行数视为页面改版/抓取失败
 MODALITY_CACHE_PATH = ROOT / "data" / "cache" / "aa-modality-cache.json"
 GENERATOR_PATH = ROOT / "scripts" / "generate.py"
-OPENCODE_URL = "https://opencode.ai/v2/docs/console/go/"
+OPENCODE_URL = "https://opencode.ai/console/go"
+OPENCODE_MODELS_API = "https://opencode.ai/inference/go/v1/models"
+GO_PLAN = "go"  # 只保留 Go 单档（页面对比 Go / Go Plus 两档）
+# 可选：console slug -> 展示名。历史快照按展示名对齐，官网改名/加后缀时用它保持同一条曲线。
+GO_NAME_ALIAS_PATH = ROOT / "data" / "registry" / "go-model-names.json"
+GO_SOURCE_NOTE = (
+    "配额来自 console Go 页的 Est. requests / 5 hr（Go 单档）；官网自 2026-11 起不再公布"
+    "周/月请求数，按其规则（5 小时 = 月度 20%、每周 = 月度 50%）由 5 小时值推算："
+    "周 = 5h×2.5，月 = 5h×5。模型清单/单价/上下文/模态来自 /inference/go/v1/models。"
+)
+# 快照每个模型行要落的字段：console 配额（前 5 项）+ models API 元数据（其余）
+MODEL_ROW_FIELDS = (
+    "note",
+    "requests_per_5h",
+    "requests_per_week",
+    "requests_per_month",
+    "monthly_limit_usd",
+    "api_id",
+    "context_window",
+    "input_price_usd_per_1m",
+    "output_price_usd_per_1m",
+)
 # 旧 /api/v2/data/* 已下线（410 Gone，2026-11-04 23:59:59 GMT）。
 # 新免费档端点：{tier, intelligence_index_version, pagination, data}，无 status 信封字段，每页最多 200 条。
 AA_API_URL = "https://artificialanalysis.ai/api/v2/language/models/free"
@@ -59,7 +85,7 @@ AA_MAX_PAGES = 20  # 免费档当前 4 页（约 800 个模型），留足余量
 # 免费档只覆盖当前主力代（2026-10 起约 90/720 个模型带 intelligence index）；
 # 低于该阈值视为接口本身异常（而非覆盖范围变化），本次不更新。
 AA_MIN_SCORED_MODELS = 20
-USER_AGENT = "opencode-go-model-pareto/1.0 (+https://opencode.ai/v2/docs/console/go/)"
+USER_AGENT = "opencode-go-model-pareto/1.0 (+https://opencode.ai/console/go)"
 
 def _load_json_strict_fetch(path: Path, name: str):
     if not path.exists():
@@ -732,36 +758,201 @@ def parse_quota_value(value: str) -> int | None:
     return int(cleaned)
 
 
-def parse_opencode_quotas(source: str) -> list[dict[str, Any]]:
-    parser = TableParser()
+def parse_usd_value(value: str) -> float | None:
+    """解析 console 的美元额度单元格（"$15" / "$1,000"）；"-" / "Free" / "∞" 视为 None（不限）。"""
+    cleaned = value.replace(",", "").replace("$", "").replace("\u00a0", "").strip()
+    if cleaned.lower() in ("", "-", "–", "—", "free", "n/a", "∞", "unlimited"):
+        return None
+    try:
+        return float(cleaned)
+    except ValueError as e:
+        raise ValueError(f"expected a USD amount like '$15', got {value!r}") from e
+
+
+class ConsoleGoTableParser(HTMLParser):
+    """解析 https://opencode.ai/console/go 的 SSR 表格（Go / Go Plus 两档）。
+
+    结构：`<tr data-model="kimi-k3">` → 名称在 `data-layer="model-name"` 的 title/文本里；
+    数值在 `data-allowance-type="requests" | "usage"` 的单元格内，按 `data-plan="go" | "go-plus"`
+    分成两档，真实数字位于 `data-layer="current-value"` 的子孙节点中。
+    同一单元格末尾还有一段 `class="sr-only"` 的无障碍文案（"Go: 98; Go Plus: 392"），需跳过。
+    页面里 `<tr>` 带 hidden 属性属正常（由前端揭开），照常解析。
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[dict[str, Any]] = []
+        self._row: dict[str, Any] | None = None
+        self._cell: str | None = None
+        self._plan: str | None = None
+        self._capture: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        if tag == "tr" and a.get("data-model"):
+            self._row = {"slug": a["data-model"], "name": None, "note": None,
+                         "requests": {}, "usage": {}}
+            self.rows.append(self._row)
+            self._cell = None
+            self._plan = None
+            self._capture = None
+            return
+        if self._row is None:
+            return
+        if tag in {"th", "td"}:
+            self._cell = a.get("data-allowance-type")
+            self._plan = None
+            self._capture = None
+        elif tag == "span":
+            layer = a.get("data-layer")
+            if a.get("data-plan"):
+                self._plan = a["data-plan"]
+                self._capture = None
+            elif layer == "model-name":
+                self._capture = "name"
+            elif layer in {"new", "badge"}:
+                self._capture = "note"
+            elif layer == "current-value":
+                self._capture = "value"
+
+    def handle_data(self, data: str) -> None:
+        if self._row is None or self._capture is None:
+            return
+        text = " ".join(data.split())
+        if not text or re.match(r"^(Go|Free|Go Plus):", text):  # sr-only 无障碍文案
+            return
+        if self._capture == "value":
+            if self._cell and self._plan:
+                self._row[self._cell].setdefault(self._plan, text)
+        elif self._capture == "name":
+            self._row["name"] = text
+        elif self._capture == "note":
+            self._row["note"] = text
+        self._capture = None
+
+
+def parse_console_go_rows(source: str) -> list[dict[str, Any]]:
+    """从 console Go 页抽出每个模型的 Go 档配额与月额度（Go Plus 一并留存但不使用）。"""
+    parser = ConsoleGoTableParser()
     parser.feed(source)
-    for idx, table in enumerate(parser.tables):
-        if not table or len(table[0]) != 4:
+    rows: list[dict[str, Any]] = []
+    for raw in parser.rows:
+        name = raw["name"]
+        if not name:
             continue
-        # 官网表头第一列曾为英文 "Model"，现为中文 "模型"，兼容两者
-        # 2026-10 官网迁移到 /v2/docs/，旧 zh-cn URL 301 到英文页，表头随之变回英文，两种都兼容
-        if table[0][0] not in ("Model", "模型") or table[0][1:] not in (
-            ["每 5 小时请求数", "每周请求数", "每月请求数"],
-            ["Requests per 5 hours", "Requests per week", "Requests per month"],
-        ):
+        per_5h = raw["requests"].get(GO_PLAN)
+        monthly = raw["usage"].get(GO_PLAN)
+        if per_5h is None or monthly is None:
+            raise RuntimeError(
+                f"console 表格行 {raw['slug']!r} 缺少 Go 档数值：requests={raw['requests']!r} usage={raw['usage']!r}"
+            )
+        requests_per_5h = parse_quota_value(per_5h)
+        rows.append({
+            "slug": raw["slug"],
+            "name": name,
+            "note": raw["note"] or None,
+            "requests_per_5h": requests_per_5h,
+            "requests_per_week": None if requests_per_5h is None else round(requests_per_5h * 2.5),
+            "requests_per_month": None if requests_per_5h is None else requests_per_5h * 5,
+            "monthly_limit_usd": parse_usd_value(monthly),
+            "plus_requests_per_5h": parse_quota_value(raw["requests"]["go-plus"]) if raw["requests"].get("go-plus") else None,
+        })
+    if not rows:
+        raise RuntimeError(f"could not find the OpenCode Go quota table on {OPENCODE_URL}（页面结构可能又改了）")
+    return rows
+
+
+def parse_models_api(source: str) -> dict[str, dict[str, Any]]:
+    """解析 /inference/go/v1/models，返回 {slug: 元数据}。字段缺失不视为失败。"""
+    try:
+        doc = json.loads(source)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"models API 返回非 JSON: {e}\nbody={source[:500]}") from e
+    data = doc.get("data") if isinstance(doc, dict) else None
+    if not isinstance(data, list) or not data:
+        raise RuntimeError(f"models API data 为空或非数组 body={source[:500]}")
+    out: dict[str, dict[str, Any]] = {}
+    for item in data:
+        slug = item.get("id")
+        if not slug:
             continue
-        notes = parser.cell_notes[idx] if idx < len(parser.cell_notes) else []
-        rows = []
-        for i, cells in enumerate(table[1:]):
-            if len(cells) != 4:
-                continue
-            note_cells = notes[i + 1] if i + 1 < len(notes) else []
-            note = (note_cells[0] if note_cells else "") or None
-            rows.append({
-                "model": cells[0],
-                "note": note,
-                "requests_per_5h": parse_quota_value(cells[1]),
-                "requests_per_week": parse_quota_value(cells[2]),
-                "requests_per_month": parse_quota_value(cells[3]),
-            })
-        if rows:
-            return rows
-    raise RuntimeError("could not find the OpenCode Go quota table")
+        cost_text = ((item.get("cost") or {}).get("text") or {})
+        inputs = ((item.get("modalities") or {}).get("input") or [])
+        modality = None
+        if inputs:
+            modality = "多模态" if any(m.startswith(("image/", "video/")) for m in inputs) else "纯文字"
+        out[slug] = {
+            "api_id": slug,
+            "api_name": item.get("name"),
+            "modality": modality,
+            "context_window": (item.get("limit") or {}).get("context"),
+            "input_price_usd_per_1m": (cost_text.get("input") or {}).get("price"),
+            "output_price_usd_per_1m": (cost_text.get("output") or {}).get("price"),
+            "monthly_usage_usd": ((item.get("go") or {}).get("monthly_usage") or {}).get(GO_PLAN),
+        }
+    if not out:
+        raise RuntimeError("models API 解析后为空")
+    return out
+
+
+def _load_go_name_alias() -> dict[str, str]:
+    """可选注册表：console slug -> 展示名（以 _ 开头的键视为注释）。"""
+    if not GO_NAME_ALIAS_PATH.exists():
+        return {}
+    try:
+        data = json.loads(GO_NAME_ALIAS_PATH.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise RuntimeError(f"failed to load {GO_NAME_ALIAS_PATH}: {e}") from e
+    if not isinstance(data, dict):
+        raise RuntimeError(f"{GO_NAME_ALIAS_PATH} 应为对象")
+    return {k: v for k, v in data.items() if isinstance(v, str) and not k.startswith("_")}
+
+
+def resolve_go_models(rows: list[dict[str, Any]], api_meta: dict[str, dict[str, Any]], historical_names: list[str]) -> list[dict[str, Any]]:
+    """合并 console 配额 + models API 元数据，并对齐历史快照的展示名。
+
+    名称优先级：go-model-names.json 显式映射 > 历史名归一化匹配（如 GPT-5.6 Luna
+    → 历史 "GPT 5.6 Luna"）> console 页面名。保持同名是为了让 generate.py 按名字
+    对齐的历史曲线、AA/LMArena/AIHOT 别名与图标注册表全部继续生效。"""
+    alias = _load_go_name_alias()
+    by_norm: dict[str, str] = {}
+    for name in historical_names:
+        by_norm.setdefault(_norm_agent_name(name), name)
+    resolved: list[dict[str, Any]] = []
+    seen: dict[str, str] = {}
+    for row in rows:
+        slug = row["slug"]
+        meta = api_meta.get(slug) or {}
+        name = alias.get(slug) or by_norm.get(_norm_agent_name(row["name"])) or row["name"]
+        if name in seen:
+            raise RuntimeError(
+                f"slug {slug!r} 与 {seen[name]!r} 都映射到同一个展示名 {name!r}，"
+                f"请在 {GO_NAME_ALIAS_PATH.name} 里显式指定"
+            )
+        seen[name] = slug
+        if not meta:
+            print(f"models API 未收录 {slug!r}，仅用 console 页数据", file=sys.stderr)
+        monthly_usage = meta.get("monthly_usage_usd")
+        if monthly_usage is not None and row.get("monthly_limit_usd") is not None \
+                and abs(float(monthly_usage) - float(row["monthly_limit_usd"])) > 0.01:
+            print(
+                f"{name!r} 月度额度两源不一致：console {row['monthly_limit_usd']} vs API {monthly_usage}，以 console 为准",
+                file=sys.stderr,
+            )
+        resolved.append({
+            "model": name,
+            "note": row["note"],
+            "requests_per_5h": row["requests_per_5h"],
+            "requests_per_week": row["requests_per_week"],
+            "requests_per_month": row["requests_per_month"],
+            "monthly_limit_usd": row["monthly_limit_usd"],
+            "api_id": meta.get("api_id", slug),
+            "context_window": meta.get("context_window"),
+            "input_price_usd_per_1m": meta.get("input_price_usd_per_1m"),
+            "output_price_usd_per_1m": meta.get("output_price_usd_per_1m"),
+            "modality": meta.get("modality"),
+        })
+    return resolved
 
 
 # ---- Modality 缓存 ----
@@ -907,18 +1098,23 @@ def _ensure_model_meta_entry(model: str, brand: str, modality: str) -> None:
 UNKNOWN_MODALITY = "未知"
 
 
-def ensure_modality_and_icon_for_models(models: list[str]) -> None:
-    """降级模式：为新增模型列表确保模态与图标。模态抓取失败（AA 404/解析失败，
-    常见于 AA 尚未收录的新模型）时记为 "未知" 并告警，不阻断整日更新；
-    前端以灰色 ? 徽章展示，有分正常画点、无分走虚线+缺失面板。
-    图标缺失仍抛错（新厂商需人工确认 logo）。"""
+def ensure_modality_and_icon_for_models(models: list[str], modality_hints: dict[str, str] | None = None) -> None:
+    """降级模式：为新增模型列表确保模态与图标。模态优先用 models API 的输入模态
+    （modality_hints），没有再 scrape AA；抓取失败（AA 404/解析失败，常见于 AA 尚未
+    收录的新模型）时记为 "未知" 并告警，不阻断整日更新；前端以灰色 ? 徽章展示，
+    有分正常画点、无分走虚线+缺失面板。图标缺失仍抛错（新厂商需人工确认 logo）。"""
+    hints = modality_hints or {}
     for model in models:
         slug = _slug_for_model(model)
-        try:
-            modality = scrape_aa_modality(slug)
-        except Exception as e:
-            print(f"modality unknown for {model!r} (slug={slug})，记为'未知'稍后回填: {e}", file=sys.stderr)
-            modality = UNKNOWN_MODALITY
+        modality = hints.get(model)
+        if modality:
+            print(f"modality for {model!r} <- models API: {modality}")
+        else:
+            try:
+                modality = scrape_aa_modality(slug)
+            except Exception as e:
+                print(f"modality unknown for {model!r} (slug={slug})，记为'未知'稍后回填: {e}", file=sys.stderr)
+                modality = UNKNOWN_MODALITY
         # 推断 brand
         low = model.lower()
         if low.startswith("grok"): brand="grok"
@@ -986,6 +1182,7 @@ def atomic_write_json(path: Path, value: dict[str, Any]) -> None:
 
 
 def update_documents(quota_doc: dict[str, Any], aa_doc: dict[str, Any], quota_rows: list[dict[str, Any]], aa_scores: dict[str, float], snapshot_date: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """写回配额/AA 文档。模型行的字段由 MODEL_ROW_FIELDS 决定（console 配额 + models API 元数据）。"""
     existing_snapshots = quota_doc.get("snapshots")
     aa_snapshots = aa_doc.get("snapshots")
     if not isinstance(aa_snapshots, dict):
@@ -1011,7 +1208,7 @@ def update_documents(quota_doc: dict[str, Any], aa_doc: dict[str, Any], quota_ro
     if added:
         print(f"New models on the OpenCode page (added): {added}")
         # 自动抓取模态+图标；模态缺失降级为"未知"不阻断
-        ensure_modality_and_icon_for_models(added)
+        ensure_modality_and_icon_for_models(added, {row["model"]: row["modality"] for row in quota_rows if row.get("modality")})
     # 每日对模态未知的旧模型重试回填（AA 收录后自愈）
     _backfill_unknown_modalities()
     ordered_models = [m for m in reference_models if m not in removed] + added
@@ -1020,21 +1217,9 @@ def update_documents(quota_doc: dict[str, Any], aa_doc: dict[str, Any], quota_ro
     for model in ordered_models:
         row = quota_by_model.get(model)
         if row is None:
-            snapshot_models.append({
-                "model": model,
-                "note": None,
-                "requests_per_5h": None,
-                "requests_per_week": None,
-                "requests_per_month": None,
-            })
+            snapshot_models.append({"model": model, **{f: None for f in MODEL_ROW_FIELDS}})
         else:
-            snapshot_models.append({
-                "model": model,
-                "note": row.get("note"),
-                "requests_per_5h": row["requests_per_5h"],
-                "requests_per_week": row["requests_per_week"],
-                "requests_per_month": row["requests_per_month"],
-            })
+            snapshot_models.append({"model": model, **{f: row.get(f) for f in MODEL_ROW_FIELDS}})
 
     before_aa_intel = {row.get("model"): row.get("intelligence") for row in existing_aa}
     would_update_aa = False
@@ -1058,6 +1243,7 @@ def update_documents(quota_doc: dict[str, Any], aa_doc: dict[str, Any], quota_ro
             print(f"No change vs {latest_date}, bumping {latest_date} -> {snapshot_date} (date forward, data identical)")
             updated_quota = dict(quota_doc)
             updated_quota["source_url"] = OPENCODE_URL
+            updated_quota["source_note"] = GO_SOURCE_NOTE
             updated_quota["last_fetched_at"] = datetime.now(timezone.utc).isoformat()
             # 保留旧日期历史，并在新日期追加一份相同数据。
             updated_quota["snapshots"] = dict(quota_doc["snapshots"])
@@ -1087,6 +1273,7 @@ def update_documents(quota_doc: dict[str, Any], aa_doc: dict[str, Any], quota_ro
 
     updated_quota = dict(quota_doc)
     updated_quota["source_url"] = OPENCODE_URL
+    updated_quota["source_note"] = GO_SOURCE_NOTE
     updated_quota["last_fetched_at"] = datetime.now(timezone.utc).isoformat()
     updated_quota.setdefault("snapshots", {})
     for d, snap in list(updated_quota["snapshots"].items()):
@@ -1201,9 +1388,19 @@ def main() -> None:
             ], cwd=ROOT, check=True)
         return
 
+    quota_doc = json.loads(QUOTA_PATH.read_text(encoding="utf-8"))
+
     print(f"Fetching {OPENCODE_URL}")
     opencode_source = fetch(OPENCODE_URL)
-    quota_rows = parse_opencode_quotas(opencode_source)
+    console_rows = parse_console_go_rows(opencode_source)
+    print(f"Fetching {OPENCODE_MODELS_API}")
+    api_meta = parse_models_api(fetch(OPENCODE_MODELS_API))
+    history_latest = max(quota_doc.get("snapshots", {}) or {"": {}})
+    historical_names = [row["model"] for row in quota_doc.get("snapshots", {}).get(history_latest, {}).get("models", [])]
+    quota_rows = resolve_go_models(console_rows, api_meta, historical_names)
+    print(
+        f"console Go 表 {len(console_rows)} 行 + models API {len(api_meta)} 条 -> {len(quota_rows)} 个模型（Go 单档）"
+    )
     print(f"Fetching {AA_API_URL} (official Data API, free key, paginated)")
     aa_scores = fetch_aa_via_api()
     print(f"Parsed {len(quota_rows)} quota rows and {len(aa_scores)} AA scores (official API)")
@@ -1212,7 +1409,6 @@ def main() -> None:
     lmarena_overall = fetch_lmarena_overall()
     print(f"Parsed {len(lmarena_overall)} lmarena overall ratings")
 
-    quota_doc = json.loads(QUOTA_PATH.read_text(encoding="utf-8"))
     aa_doc = json.loads(AA_PATH.read_text(encoding="utf-8"))
     updated_quota, updated_aa = update_documents(quota_doc, aa_doc, quota_rows, aa_scores, args.date)
     atomic_write_json(output_quota_path, updated_quota)
