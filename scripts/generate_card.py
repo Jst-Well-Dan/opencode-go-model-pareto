@@ -243,6 +243,13 @@ def fmt_requests(v: float) -> str:
     return f"{int(v)}"
 
 
+def fmt_usd(v):
+    """月额度：官网给的是整数美元，缺值写 —，避免 'None' 露到图上。"""
+    if v is None:
+        return "—"
+    return f"${v:g}"
+
+
 def build_pareto_svg(pts, stale_pts, frontier, refs, xMax, icons, ycfg, axis_label, fmt_value, missing_label, W=1000, H=420, xcfg=None, ideal=True):
     """xcfg=None 时按「相对成本」画（1 → xMax 对数列）；给 dict 则按给定定义域画绝对值：
     {"key": "requests", "lo": .., "hi": .., "ticks": [..], "fmt": fn}。"""
@@ -431,7 +438,8 @@ def build_oc_dataset(date, quota, metric, mdoc):
             refs.append({"model": model, "cost": cost, "free": not requests, "brand": meta["brand"]})
             continue
         item = {"model": model, "requests": requests, "intel": val, "cost": cost,
-                "brand": meta["brand"], "modality": meta["modality"], "asof": info.get("asof")}
+                "brand": meta["brand"], "modality": meta["modality"], "asof": info.get("asof"),
+                "budget": r.get("monthly_limit_usd")}
         (stale_pts if info.get("stale") else pts).append(item)
     # 停更分不参与帕累托判定（与网页同一口径）
     for p in pts:
@@ -477,7 +485,7 @@ def build_oc_card(date, quota, metric, mdoc, icons):
     if bench:
         items = "".join(
             f'<span class="bench-item"><img src="{icons.get(p["brand"], icons.get("unknown",""))}" alt="">'
-            f'<b>{p["model"]}</b><i>{p["requests"]:,} 次</i><em>{fmt_value(p["intel"])}</em></span>'
+            f'<b>{p["model"]}</b><i>{p["requests"]:,} 次 · {fmt_usd(p.get("budget"))}</i><em>{fmt_value(p["intel"])}</em></span>'
             for p in bench
         )
         bench_html = f'<div class="bench"><span class="bench-label">前沿其余 {len(bench)} 个</span>{items}</div>'
@@ -493,7 +501,7 @@ def build_oc_card(date, quota, metric, mdoc, icons):
       <div class="avatar"><img src="{icons.get(p["brand"], icons.get("unknown",""))}" alt="{p["model"]}"></div>
       <div><div class="winner-name">{p["model"]}</div><div class="winner-meta"><span class="tag {mod_cls}">{mod_glyph}</span> {bname}</div></div>
     </div>
-    <div class="winner-stats"><div class="stat quota"><label>每 5 小时</label><strong>{p["requests"]:,}<span class="unit">次</span></strong></div><div class="stat intel"><label>{stat_label}</label><strong>{fmt_value(p["intel"])}</strong></div></div>
+    <div class="winner-stats"><div class="stat quota"><label>每 5 小时</label><strong>{p["requests"]:,}<span class="unit">次</span></strong></div><div class="stat budget"><label>月额度</label><strong>{fmt_usd(p.get("budget"))}</strong></div><div class="stat intel"><label>{stat_label}</label><strong>{fmt_value(p["intel"])}</strong></div></div>
   </div>'''
     return f'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -538,8 +546,8 @@ h1 .dim{{color:#334155;font-weight:800}}
 .winner-head{{display:flex;gap:12px;align-items:center}}.avatar{{width:44px;height:44px;border-radius:50%;background:#fff;border:1.5px solid #e2e8f0;display:grid;place-items:center;overflow:hidden;flex:none;padding:6px}}.avatar img{{width:100%;height:100%;object-fit:contain}}
 .winner-name{{font-weight:800;font-size:15px;line-height:1.25}}.winner-meta{{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;margin-top:3px;white-space:nowrap}}
 .tag{{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;color:#fff;font-size:9px;font-weight:800}}.tag.m{{background:var(--blue)}}.tag.t{{background:var(--teal)}}.tag.u{{background:#94a3b8}}
-.winner-stats{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px;background:#f8fafc;border-radius:12px;padding:11px 12px}}
-.stat label{{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;font-weight:700}}.stat strong{{display:block;font-size:18px;line-height:1.1;margin-top:2px;letter-spacing:-.02em}}.stat.quota strong{{color:var(--ink)}}.stat strong .unit{{font-size:12px;font-weight:650;color:#94a3b8;margin-left:3px;letter-spacing:0}}.stat.intel strong{{color:var(--accent)}}.no-score{{padding:6px 6px 4px;font-size:11.5px;color:#94a3b8;line-height:1.5}}
+.winner-stats{{display:grid;grid-template-columns:1.15fr .85fr 1fr;gap:8px;margin-top:14px;background:#f8fafc;border-radius:12px;padding:11px 12px}}
+.stat label{{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;font-weight:700}}.stat strong{{display:block;font-size:18px;line-height:1.1;margin-top:2px;letter-spacing:-.02em}}.stat.quota strong{{color:var(--ink)}}.stat strong .unit{{font-size:12px;font-weight:650;color:#94a3b8;margin-left:3px;letter-spacing:0}}.stat.intel strong{{color:var(--accent)}}.stat.budget strong{{color:#475569;font-variant-numeric:tabular-nums}}.no-score{{padding:6px 6px 4px;font-size:11.5px;color:#94a3b8;line-height:1.5}}
 .foot{{padding:16px 32px 22px;display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap;color:#94a3b8;font-size:11.5px;line-height:1.6;border-top:1px solid #f1f5f9;margin-top:20px}}.foot a{{color:#64748b;text-decoration:none;border-bottom:1px dashed #cbd5e1}}
 .hash{{display:flex;gap:8px;flex-wrap:wrap}}.hash span{{background:#f1f5f9;border:1px solid #e2e8f0;color:#475569;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:600}}
 @media(max-width:720px){{.card-head{{flex-direction:column}}.winners{{grid-template-columns:1fr}}.chart-box{{margin-left:16px;margin-right:16px}}}}
@@ -555,7 +563,7 @@ h1 .dim{{color:#334155;font-weight:800}}
 <span class="legend-hint">右上更强 · 更划算</span>
 </div>
 {svg_str}</div><div class="winners">{winners_html}</div>{bench_html}
-<div class="foot"><div><a href="https://opencode.ai/console/go">OpenCode Go 快照</a> · <a href="{src_url}">{src_name}</a> · 配额为官网估算的每 5 小时可发请求数</div>
+<div class="foot"><div><a href="https://opencode.ai/console/go">OpenCode Go 快照</a> · <a href="{src_url}">{src_name}</a> · 配额与月额度均取自官网（Est. requests / 5 hr · monthly usage）</div>
 <div><a href="https://github.com/Jst-Well-Dan/opencode-go-model-pareto">GitHub: Jst-Well-Dan/opencode-go-model-pareto</a></div>
 </div></div></div></body></html>''', frontier
 
