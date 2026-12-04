@@ -71,6 +71,10 @@
     "brand": "zhipu",
     "modality": "多模态"
   },
+  "GLM-5.4": {
+    "brand": "zhipu",
+    "modality": "多模态"
+  },
   "GPT 5.6 Luna": {
     "brand": "openai",
     "modality": "多模态"
@@ -214,6 +218,10 @@
   "MiniMax M3.1 Flash Free": {
     "brand": "minimax",
     "modality": "未知"
+  },
+  "MiniMax M4": {
+    "brand": "minimax",
+    "modality": "多模态"
   },
   "Muse Spark 1.2": {
     "brand": "muse",
