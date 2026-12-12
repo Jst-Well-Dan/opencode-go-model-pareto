@@ -47,6 +47,10 @@
     "brand": "deepseek",
     "modality": "多模态"
   },
+  "DeepSeek V4.1 Flash Fast": {
+    "brand": "deepseek",
+    "modality": "多模态"
+  },
   "GLM-5.1": {
     "brand": "zhipu",
     "modality": "纯文字"
