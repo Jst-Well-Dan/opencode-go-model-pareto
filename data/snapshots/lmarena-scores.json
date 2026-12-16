@@ -2,7 +2,7 @@
   "metric": "LMArena Agent overall score (win share, Overall Dynamic ranking)",
   "source": "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset",
   "source_url": "https://datasets-server.huggingface.co/rows?dataset=lmarena-ai/leaderboard-dataset&config=agent&split=latest",
-  "last_fetched_at": "2026-12-15T12:57:06.655983+00:00",
+  "last_fetched_at": "2026-12-16T07:44:54.201433+00:00",
   "snapshots": {
     "2026-09-27": {
       "label": "",
@@ -12463,7 +12463,7 @@
       ]
     },
     "2026-12-15": {
-      "label": "今日",
+      "label": "",
       "models": [
         {
           "model": "Kimi K3",
@@ -12643,6 +12643,199 @@
         },
         {
           "model": "Muse Ember 1.1 Free",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        },
+        {
+          "model": "SubQ Savant 1.4 Free",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        }
+      ]
+    },
+    "2026-12-16": {
+      "label": "今日",
+      "models": [
+        {
+          "model": "Kimi K3",
+          "lmarena_model_id": "Kimi K3 (Max)",
+          "rating": 0.0068,
+          "rank": 34
+        },
+        {
+          "model": "Gemini 4 Argon",
+          "lmarena_model_id": "Gemini 4 Argon (High)",
+          "rating": 0.1283,
+          "rank": 14
+        },
+        {
+          "model": "Qwen3.8 Max",
+          "lmarena_model_id": "Qwen3.8-Max",
+          "rating": -0.0091,
+          "rank": 43
+        },
+        {
+          "model": "Grok 4.7",
+          "lmarena_model_id": "Grok 4.7 (xHigh)",
+          "rating": 0.0188,
+          "rank": 30
+        },
+        {
+          "model": "GLM-5.4",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        },
+        {
+          "model": "Qwen4 Max",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        },
+        {
+          "model": "Kimi K3.1 Pro",
+          "lmarena_model_id": "Kimi K3.1 Pro (Max)",
+          "rating": 0.0551,
+          "rank": 25
+        },
+        {
+          "model": "MiniMax M4",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        },
+        {
+          "model": "DeepSeek V4 Pro",
+          "lmarena_model_id": "DeepSeek-V4-Pro (High, 20260813)",
+          "rating": -0.028,
+          "rank": 48
+        },
+        {
+          "model": "Step 5 Preview",
+          "lmarena_model_id": "Step 5 Preview",
+          "rating": -0.0532,
+          "rank": 55
+        },
+        {
+          "model": "GPT 5.6 Luna",
+          "lmarena_model_id": "GPT-5.6 Luna (xHigh)",
+          "rating": -0.0512,
+          "rank": 54,
+          "stale": true,
+          "asof": "2026-12-09"
+        },
+        {
+          "model": "GLM-5.3",
+          "lmarena_model_id": "GLM-5.3 (Max)",
+          "rating": -0.0006,
+          "rank": 39
+        },
+        {
+          "model": "Hy4",
+          "lmarena_model_id": "Hy4",
+          "rating": 0.0584,
+          "rank": 23
+        },
+        {
+          "model": "MiniMax M3",
+          "lmarena_model_id": "MiniMax-M3",
+          "rating": -0.1356,
+          "rank": 70
+        },
+        {
+          "model": "MiMo-V2.6-Pro",
+          "lmarena_model_id": "MiMo-V2.6-Pro",
+          "rating": -0.0004,
+          "rank": 38
+        },
+        {
+          "model": "Claude Haiku 5.5",
+          "lmarena_model_id": "Claude Haiku 5.5 (High)",
+          "rating": -0.0079,
+          "rank": 42
+        },
+        {
+          "model": "MiniMax M3.1 Flash",
+          "lmarena_model_id": "MiniMax-M3.1-Flash",
+          "rating": -0.0552,
+          "rank": 56
+        },
+        {
+          "model": "GPT 6 Luna",
+          "lmarena_model_id": "GPT-6 Luna (Max)",
+          "rating": -0.0036,
+          "rank": 40
+        },
+        {
+          "model": "Qwen3.7 Plus",
+          "lmarena_model_id": "Qwen3.7-Plus",
+          "rating": -0.1195,
+          "rank": 68
+        },
+        {
+          "model": "Qwen3.8 Flash",
+          "lmarena_model_id": "Qwen3.8-Flash-Next",
+          "rating": -0.0631,
+          "rank": 57
+        },
+        {
+          "model": "GLM-5.3-Flash",
+          "lmarena_model_id": "GLM-5.3-Flash",
+          "rating": -0.0458,
+          "rank": 54
+        },
+        {
+          "model": "LongCat 2.5 Free",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        },
+        {
+          "model": "MiMo-V2.6-Flash",
+          "lmarena_model_id": "MiMo-V2.6-Flash",
+          "rating": -0.0223,
+          "rank": 47
+        },
+        {
+          "model": "Muse Ember 1.1",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        },
+        {
+          "model": "DeepSeek V4.1 Flash",
+          "lmarena_model_id": "DeepSeek-V4.1-Flash-20261017 (Max)",
+          "rating": -0.0044,
+          "rank": 41
+        },
+        {
+          "model": "Muse Spark 1.2 Contributor",
+          "lmarena_model_id": "Muse Spark 1.2 (xHigh)",
+          "rating": -0.1132,
+          "rank": 67
+        },
+        {
+          "model": "Muse Spark 1.3 Contributor",
+          "lmarena_model_id": "Muse Spark 1.3 (Max)",
+          "rating": 0.0149,
+          "rank": 33
+        },
+        {
+          "model": "Hy4 flash Free",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        },
+        {
+          "model": "Beam Free",
+          "lmarena_model_id": null,
+          "rating": null,
+          "rank": null
+        },
+        {
+          "model": "Iceman Contributor Free",
           "lmarena_model_id": null,
           "rating": null,
           "rank": null
