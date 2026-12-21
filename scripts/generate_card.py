@@ -441,7 +441,7 @@ def build_oc_dataset(date, quota, metric, mdoc):
                 "brand": meta["brand"], "modality": meta["modality"], "asof": info.get("asof"),
                 "budget": r.get("monthly_limit_usd")}
         (stale_pts if info.get("stale") else pts).append(item)
-    # 停更分不参与帕累托判定（与网页同一口径）
+    # 旧口径/未返回分值不参与帕累托判定（与网页同一口径）
     for p in pts:
         p["pareto"] = is_pareto(p, pts)
     frontier = sorted([p for p in pts if p["pareto"]], key=lambda x: x["cost"])
@@ -468,8 +468,8 @@ def build_oc_card(date, quota, metric, mdoc, icons):
             "label": "每 5 小时请求数（越多越好 · 对数刻度）"}
     ycfg = metric_y_range([p["intel"] for p in pts] + [p["intel"] for p in stale_pts])
     stale_asof = max((s.get("asof") or "" for s in stale_pts), default="")
-    stale_badge = f" · {len(stale_pts)} 个停更" if stale_pts else ""
-    stale_legend = ('<span style="display:inline-flex;gap:6px;align-items:center"><i class="dot-stale"></i> 已停更（不计入）</span>' if stale_pts else "")
+    stale_badge = f" · {len(stale_pts)} 个旧口径" if stale_pts else ""
+    stale_legend = ('<span style="display:inline-flex;gap:6px;align-items:center"><i class="dot-stale"></i> 旧口径 / 未返回（不计入）</span>' if stale_pts else "")
     label = quota["snapshots"][date].get("label", "")
     snapshot_tag = " · 今日快照" if label == "今日" else ""
     count, fcount = len(pts), len(frontier)

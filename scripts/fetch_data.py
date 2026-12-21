@@ -1337,7 +1337,7 @@ def update_documents(quota_doc: dict[str, Any], aa_doc: dict[str, Any], quota_ro
                 stale_models.append(f"{row['model']}={row['intelligence']}@{asof}")
     if stale_models:
         print(
-            f"AA 免费档未覆盖 {len(stale_models)} 个模型，保留最后已知分值并标记停更（不参与帕累托）: "
+            f"AA 免费档未覆盖 {len(stale_models)} 个模型，保留最后已知分值并标记旧口径/未返回（不参与帕累托）: "
             + ", ".join(stale_models),
             file=sys.stderr,
         )
