@@ -60,6 +60,23 @@ python archive/fetch_plans.py --generate   # 更新数据 + 重建 archive/opend
 python archive/generate_plan_pareto.py     # 只用现有 plans.json 重建 HTML
 ```
 
+### OpenDesign 用量对账报告（2026-12-04 数据，订阅账期 2026-11-17 → 12-17）
+
+`open-design-usage-report.html`：个人 OpenDesign 订阅的账期用量对账（实扣 vs 列表价、
+缓存命中率、Opus 占比等，原始数据为 bsk 抓取的 billing/usage 全历史 23,725 行）。
+
+| 文件 | 作用 |
+|---|---|
+| `build_usage_report.py` | 读 `open-design-usage-full.csv` → 渲染 `open-design-usage-report.html`（订阅/钱包事实硬编码在文件头） |
+| `open-design-usage-full.csv` | billing/usage 全历史原始导出 |
+| `open-design-ledger.csv` | billing/ledger 账单流水原始导出 |
+
+重新生成（2026-12-22 自根目录/`scripts/` 下归档至本目录，路径常量已同步）：
+
+```bash
+python archive/build_usage_report.py
+```
+
 口径提醒：横轴是**有效 $/百万 token**（`(3×输入+1×输出)/4 × 月费 ÷ 该模型月额度`），
 与主图 `index.html` 的「相对配额成本」不是同一个量，两页横轴不可直接比。
 套餐价格与窗口规则硬编码在 `fetch_plans.py` 的 `PLANS` 字典，改价需手动同步。
@@ -71,6 +88,8 @@ python archive/generate_plan_pareto.py     # 只用现有 plans.json 重建 HTML
 - `data/registry/crosswalk.json` 与 `curated-defs.json` 仍保留在原位，
   因为本地脚本 `scripts/generate_card.py`（goat/cmp 卡片）还在使用它们。
 - `data/snapshots/goat-snapshots.json` 保留在原位但已冻结（每日任务不再写入）。
+- OpenDesign 用量对账三件套（脚本 + 两份原始 CSV + 报告 HTML）已于 2026-12-22
+  从根目录/`scripts/`/`data/` 归档至本目录，根目录不再保留副本。
 - 套餐对比页若需恢复每日更新：把本目录的 `fetch_plans.py` / `generate_plan_pareto.py` /
   `plan-pareto.template.html` 搬回根目录，`plans.json` 搬到 `data/snapshots/`，
   并在 `daily.yml` 里加回 `python scripts/fetch_plans.py --generate` 一步

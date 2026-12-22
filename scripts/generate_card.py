@@ -434,7 +434,9 @@ def build_oc_dataset(date, quota, metric, mdoc):
         val = info.get("value")
         requests = r["requests_per_5h"] if r else 0
         cost = (ref / requests) if requests else None
-        if r is None or val is None:
+        # 无配额行（requests_per_5h 为空，如 Beam Free）即使有分也没有横轴坐标，
+        # 按「免费 · 不限」泳道处理，不能进 pts（cost=None 会让帕累托比较崩）
+        if r is None or val is None or not requests:
             refs.append({"model": model, "cost": cost, "free": not requests, "brand": meta["brand"]})
             continue
         item = {"model": model, "requests": requests, "intel": val, "cost": cost,

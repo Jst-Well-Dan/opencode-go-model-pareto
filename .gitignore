@@ -10,4 +10,7 @@ test/
 
 # 本地分享卡片，不提交
 cards/
+
+# 本地归档（含 OpenDesign 用量原始数据），不提交；已入仓文件不受影响
+archive/
 .impeccable

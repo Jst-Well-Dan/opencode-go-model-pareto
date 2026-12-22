@@ -23,7 +23,8 @@
 │   ├── opendesign-pareto.html           # 套餐对比页冻结快照（2026-11-17）
 │   ├── plan-pareto.template.html        # 对比页模板
 │   ├── fetch_plans.py / generate_plan_pareto.py
-│   └── plans.json                       # 对比页数据快照
+│   ├── plans.json                       # 对比页数据快照
+│   └── build_usage_report.py + open-design-*.csv/html  # OpenDesign 用量对账报告（2026-12-04）
 ├── data/
 │   ├── snapshots/                       # 时序快照（quota/aa；goat 已冻结不再新增）
 │   ├── registry/                        # 注册表（model-meta/icons/slug-alias/crosswalk/curated）
