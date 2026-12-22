@@ -468,14 +468,17 @@ def build_oc_card(date, quota, metric, mdoc, icons):
     xcfg = {"key": "requests", "lo": x_lo, "hi": x_hi,
             "ticks": _log_ticks(x_lo, x_hi), "fmt": fmt_requests,
             "label": "每 5 小时请求数（越多越好 · 对数刻度）"}
-    ycfg = metric_y_range([p["intel"] for p in pts] + [p["intel"] for p in stale_pts])
+    # 卡片是静态图：旧口径分（旧指数版本，与当期不可比）不画点、也不进纵轴范围，
+    # 只在计数行注明数量与 asof；数据仍在快照/主图（主图可勾选「显示旧口径」查看）
+    y_values = [p["intel"] for p in pts] or [p["intel"] for p in stale_pts] or [0]
+    ycfg = metric_y_range(y_values)
     stale_asof = max((s.get("asof") or "" for s in stale_pts), default="")
-    stale_badge = f" · {len(stale_pts)} 个旧口径" if stale_pts else ""
-    stale_legend = ('<span style="display:inline-flex;gap:6px;align-items:center"><i class="dot-stale"></i> 旧口径 / 未返回（不计入）</span>' if stale_pts else "")
+    stale_badge = f" · {len(stale_pts)} 个旧口径未显示（截至 {stale_asof}）" if stale_pts else ""
+    stale_legend = ""
     label = quota["snapshots"][date].get("label", "")
     snapshot_tag = " · 今日快照" if label == "今日" else ""
     count, fcount = len(pts), len(frontier)
-    svg_str = build_pareto_svg(pts, stale_pts, frontier, refs, xMax_global, icons, ycfg, unit_label, fmt_value, missing_label, xcfg=xcfg, ideal=False)
+    svg_str = build_pareto_svg(pts, [], frontier, refs, xMax_global, icons, ycfg, unit_label, fmt_value, missing_label, xcfg=xcfg, ideal=False)
     missing = sorted(r["model"] for r in refs if not r["free"])
     # 分榜名单不在卡面罗列（AIHOT 一挂就是 18 个名字），只留计数，细节看站点
     no_score_badge = f" · {len(missing)} 个无分" if missing else ""
