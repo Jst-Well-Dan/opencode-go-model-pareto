@@ -38,6 +38,8 @@
   "qwen3-8-flash-next": "多模态",
   "qwen3-8-max": "多模态",
   "qwen4-max": "多模态",
+  "reflection-beam": "纯文字",
   "step-5-preview": "多模态",
-  "tencent-hy4": "多模态"
+  "tencent-hy4": "多模态",
+  "tencent-hy4-flash": "多模态"
 }

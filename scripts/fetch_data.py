@@ -1221,6 +1221,18 @@ def update_documents(quota_doc: dict[str, Any], aa_doc: dict[str, Any], quota_ro
         else:
             snapshot_models.append({"model": model, **{f: row.get(f) for f in MODEL_ROW_FIELDS}})
 
+    # slug-alias.json 是权威映射：上游换检查点后 AA 会把主 slug 让给新版（如
+    # deepseek-v4-1-flash 由 1017 迁移到 1214），存量行的旧 aa_model_id 必须跟随别名表
+    # 重映射，并丢弃旧检查点的分数（由下方评分循环按新 slug 重新赋值/标 stale），
+    # 否则别名改了也永远抓旧检查点的分。
+    for row in existing_aa:
+        alias_slug = AA_SLUG_ALIAS.get(row.get("model"))
+        if alias_slug and row.get("aa_model_id") != alias_slug:
+            print(f"AA slug remap {row.get('model')!r}: {row.get('aa_model_id')!r} -> {alias_slug!r}（丢弃旧检查点分 {row.get('intelligence')}，按新 slug 重新评分）")
+            row["aa_model_id"] = alias_slug
+            row["intelligence"] = None
+            row.pop("stale", None)
+            row.pop("asof", None)
     before_aa_intel = {row.get("model"): row.get("intelligence") for row in existing_aa}
     would_update_aa = False
     for row in existing_aa:

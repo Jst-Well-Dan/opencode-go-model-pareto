@@ -1,6 +1,7 @@
 {
   "DeepSeek V4 Flash Vision Exp": "deepseek-v4-flash-vision",
-  "DeepSeek V4.1 Flash": "deepseek-v4-1-flash-1017",
+  "DeepSeek V4.1 Flash": "deepseek-v4-1-flash",
+  "DeepSeek V4.1 Flash Fast": "deepseek-v4-1-flash",
   "MiMo-V2.5": "mimo-v2-5-0424",
   "Qwen3.8 Flash": "qwen3-8-flash-next",
   "Qwen 3.8 Flash": "qwen3-8-flash-next",
@@ -14,5 +15,8 @@
   "Gemini 3.7 Flash": "gemini-3-7-flash",
   "Qwen 3.8 Max": "qwen3-8-max",
   "Qwen 3.8 Max 0902": "qwen3-8-max",
-  "Hy4": "tencent-hy4"
+  "Hy4": "tencent-hy4",
+  "Hy4 flash Free": "tencent-hy4-flash",
+  "Step 5 Preview": "step-5",
+  "Beam Free": "reflection-beam"
 }

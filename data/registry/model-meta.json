@@ -1,7 +1,7 @@
 {
   "Beam Free": {
     "brand": "unknown",
-    "modality": "未知"
+    "modality": "纯文字"
   },
   "Cat Jam Free": {
     "brand": "unknown",
@@ -133,7 +133,7 @@
   },
   "Hy4 flash Free": {
     "brand": "hunyuan",
-    "modality": "未知"
+    "modality": "多模态"
   },
   "Hy4 preview": {
     "brand": "hunyuan",
