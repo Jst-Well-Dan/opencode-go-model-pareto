@@ -47,6 +47,10 @@
     "brand": "deepseek",
     "modality": "多模态"
   },
+  "DeepSeek V4.1 Flash 1214 Fast": {
+    "brand": "deepseek",
+    "modality": "多模态"
+  },
   "DeepSeek V4.1 Flash Fast": {
     "brand": "deepseek",
     "modality": "多模态"
@@ -64,6 +68,10 @@
     "modality": "纯文字"
   },
   "GLM-5.3": {
+    "brand": "zhipu",
+    "modality": "纯文字"
+  },
+  "GLM-5.3 Fast": {
     "brand": "zhipu",
     "modality": "纯文字"
   },
@@ -168,6 +176,14 @@
     "modality": "多模态"
   },
   "Kimi K3.1 Pro": {
+    "brand": "kimi",
+    "modality": "多模态"
+  },
+  "Kimi K3.1 Pro Fast": {
+    "brand": "kimi",
+    "modality": "多模态"
+  },
+  "Kimi K3.2 Flash": {
     "brand": "kimi",
     "modality": "多模态"
   },
