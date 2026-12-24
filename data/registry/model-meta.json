@@ -355,7 +355,15 @@
     "brand": "step",
     "modality": "未知"
   },
+  "SubQ Savant 1.4": {
+    "brand": "unknown",
+    "modality": "多模态"
+  },
   "SubQ Savant 1.4 Free": {
+    "brand": "unknown",
+    "modality": "多模态"
+  },
+  "SubQ Savant 1.5": {
     "brand": "unknown",
     "modality": "多模态"
   },
